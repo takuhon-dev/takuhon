@@ -4,6 +4,23 @@ All notable changes to the `@takuhon/*` packages, the bare-name `takuhon` redire
 
 This is a monorepo. Eleven publishable artifacts release in lockstep at the same version: the nine scoped npm packages (`@takuhon/core`, `@takuhon/api`, `@takuhon/ui`, `@takuhon/activity`, `@takuhon/mcp`, `@takuhon/cli`, `@takuhon/contact`, `@takuhon/cloudflare`, `@takuhon/vercel`), the bare-name `takuhon` redirect, and the `create-takuhon` initializer. The PyPI placeholder follows an independent version trail and is documented in its own section below. Per-package change descriptions live under the version heading below.
 
+## [1.4.7] - 2026-12-03
+
+Patch release. On the standard HTML profile page, every link that leaves the site now opens in a new tab and is marked the same way. No schema, stored-document, `RenderInput`, or label-key change: the schema stays at 1.4.0 and the `@takuhon/*` scaffold caret range is unchanged (`^1.4.0` already admits 1.4.7). Turnkey deployments pick this up on their next `@takuhon/*` bump and redeploy.
+
+### Changed — `@takuhon/api` (standard HTML renderer)
+
+- **Every off-site link opens in a new tab with the same treatment.** The profile page (`renderProfileHtml`, served by the Cloudflare and Vercel turnkey apps and written by `takuhon build` / `takuhon dev`) marked external links three different ways: an external-link icon on entry headings, subs, and volunteering organizations; only a brand glyph on link pills; nothing on highlight cards, recommendation authors, the contact form link, and "Powered by Takuhon". None of them opened in a new tab. Every link that leaves the site now gets `target="_blank"`, a `rel` that keeps its existing tokens (`me` on profile links) and always carries `noopener`, the external-link icon right after the link text, and a visually hidden "(opens in a new tab)" notice for screen readers (`（新しいタブで開きます）` on a Japanese page). On highlight cards the icon replaces the CTA arrow and the notice is folded into the card's `aria-label`.
+- A link leaves the site when its URL, read the way a browser resolves it, is an `http:` or `https:` URL (with or without slashes after the scheme) or a protocol-relative one.
+- **`mailto:` and other on-site entry links no longer show the external-link icon.** Entry headings, subs, and volunteering organization links used to show it for any URL. The skip link, the locale switcher, and the contact email link keep their same-tab markup.
+- The stylesheet gains a `.visually-hidden` utility.
+
+The print CV (`takuhon build --cv`) and the React `@takuhon/ui` components are unchanged; the React components already open external links in a new tab. The WordPress plugin bundles this renderer and picks the change up at its next release.
+
+### Lockstep version bump
+
+- All eleven publishable artifacts bump 1.4.6 → 1.4.7.
+
 ## [1.4.6] - 2026-11-06
 
 Patch release. `@takuhon/mcp` moves from zod 3 to zod 4, which clears the last runtime dependency advisory. No schema, stored-document, or HTTP route change: the schema stays at 1.4.0 and the `@takuhon/*` scaffold caret range is unchanged (`^1.4.0` already admits 1.4.6). Turnkey deployments pick this up on their next `@takuhon/*` bump and redeploy.
