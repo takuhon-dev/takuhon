@@ -13,20 +13,22 @@ function resolvedProtocol(href: string): string {
 
 // Each value reads as relative to a scheme regex run on the raw string, yet a
 // browser resolves it to `javascript:`: it drops ASCII tab and newlines
-// anywhere in a URL, and C0 controls and spaces at either end.
+// anywhere in a URL, and C0 controls and spaces at either end. (No fixture
+// starts with NUL: an HTML attribute turns NUL into U+FFFD, which the URL
+// parser keeps, so such a value would not resolve to `javascript:` in a page.)
 const DISGUISED_JAVASCRIPT: (readonly [string, string])[] = [
   ['a tab inside the scheme', 'java\tscript:alert(1)'],
   ['a line feed inside the scheme', 'java\nscript:alert(1)'],
   ['a carriage return inside the scheme', 'java\rscript:alert(1)'],
   ['a leading C0 control', '\x01javascript:alert(1)'],
-  ['leading NUL and U+001F', '\x00\x1fjavascript:alert(1)'],
+  ['leading backspace and U+001F', '\x08\x1fjavascript:alert(1)'],
   ['a tab inside a mixed-case scheme', 'JaVa\tScRiPt:alert(1)'],
 ];
 
 // `trim()` removes the no-break space but stops at the control character, so a
 // check that trims first and then emits the trimmed value hands the browser
 // `\x01javascript:`.
-const NBSP_THEN_CONTROL = ' \x01javascript:alert(1)';
+const NBSP_THEN_CONTROL = '\u00a0\x01javascript:alert(1)';
 
 describe('safeUrl()', () => {
   it.each(DISGUISED_JAVASCRIPT)('rejects javascript: hidden by %s', (_label, url) => {

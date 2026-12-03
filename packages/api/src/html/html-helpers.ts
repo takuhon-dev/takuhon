@@ -25,19 +25,20 @@ export function escapeHtml(value: string): string {
  * schema validates only a generic URI, so a hostile document could otherwise
  * smuggle an executable scheme into the generated page.
  *
- * The scheme is read from the form a browser resolves ({@link
- * browserUrlForm}), not the raw string: `java<TAB>script:` or a leading
- * control character would otherwise look relative here while the browser
- * resolves it to `javascript:`. That resolved form is also what is returned,
- * rather than rejecting the value: the emitted `href`/`src` is then exactly the
- * string that was checked, and a usable link that merely carries a stray
- * newline keeps working, since the browser drops those characters anyway.
+ * The scheme is read only after removing every character a browser drops
+ * before it reads one ({@link strippedUrl}), not from the raw string:
+ * `java<TAB>script:` or a leading control character would otherwise look
+ * relative here while the browser resolves it to `javascript:`. That stripped
+ * value is also what is returned, rather than rejecting the value: the emitted
+ * `href`/`src` is then exactly the string that was checked, and a usable link
+ * that merely carries a stray newline keeps working, since the browser drops
+ * those characters anyway.
  */
 export function safeUrl(url: string): string | undefined {
-  const resolved = browserUrlForm(url);
-  const scheme = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(resolved)?.[1]?.toLowerCase();
-  if (scheme === undefined) return resolved; // relative / protocol-relative / fragment
-  return scheme === 'http' || scheme === 'https' || scheme === 'mailto' ? resolved : undefined;
+  const stripped = strippedUrl(url);
+  const scheme = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(stripped)?.[1]?.toLowerCase();
+  if (scheme === undefined) return stripped; // relative / protocol-relative / fragment
+  return scheme === 'http' || scheme === 'https' || scheme === 'mailto' ? stripped : undefined;
 }
 
 /**
@@ -52,12 +53,18 @@ function isEdgeStrippable(char: string): boolean {
 }
 
 /**
- * The form a browser parses an `href`/`src` value in: the WHATWG URL parser
- * drops leading and trailing C0 controls and spaces, and every ASCII tab, line
- * feed and carriage return anywhere in the string, before it reads the scheme.
- * Walked by char code to keep control characters out of regex literals.
+ * `url` without the characters a browser drops before it reads the scheme:
+ * the WHATWG URL parser removes leading and trailing C0 controls and spaces,
+ * and every ASCII tab, line feed and carriage return anywhere in the string.
+ *
+ * This removes a little more than a browser does: the other whitespace `trim()`
+ * removes (U+00A0, U+FEFF and the like) at either end, and a NUL at either end,
+ * which an HTML attribute turns into U+FFFD rather than dropping. The scheme
+ * check runs on this returned value itself, so the extra removal can only
+ * change where a malformed value points; it cannot hide a scheme from the
+ * check. Walked by char code to keep control characters out of regex literals.
  */
-function browserUrlForm(url: string): string {
+function strippedUrl(url: string): string {
   let start = 0;
   let end = url.length;
   while (start < end && isEdgeStrippable(url.charAt(start))) start++;
