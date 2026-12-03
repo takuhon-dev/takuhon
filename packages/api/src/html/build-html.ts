@@ -442,6 +442,7 @@ ul{padding:0;margin:0;list-style:none}
 .desc{margin:var(--takuhon-space-2) 0 0}
 .entries--timeline .desc{white-space:pre-wrap}
 .external-icon{width:.72em;height:.72em;margin-left:.35em;vertical-align:-.05em;opacity:.55}
+.visually-hidden{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
 .meta{margin:var(--takuhon-space-1) 0 0;color:var(--takuhon-color-text-muted);font-size:var(--takuhon-font-size-sm)}
 .featured-links,.other-links{margin:0 0 var(--takuhon-space-6)}
 .featured-links>ul,.other-links>ul{list-style:none;padding:0;margin:0;display:grid;gap:var(--takuhon-space-2)}
@@ -538,16 +539,85 @@ interface EntryView {
 }
 
 /**
- * External-link affordance icon appended to a linked heading or sub, so on touch
- * devices (no hover) it is clear the link opens another site. A vetted static
- * literal (Feather "external-link"), never user input.
+ * External-link affordance icon shown after the text of every link that leaves
+ * the site, so on touch devices (no hover) it is clear the link opens another
+ * site. A vetted static literal (Feather "external-link"), never user input.
  */
 const EXTERNAL_ICON =
   '<svg class="external-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>';
 
-/** An external link wrapping already-escaped inner HTML, with the affordance icon. */
-function externalLink(url: string, innerEscaped: string): string {
-  return `<a href="${escapeHtml(url)}" rel="noopener">${innerEscaped}${EXTERNAL_ICON}</a>`;
+/**
+ * Whether an (already {@link safeUrl}-vetted) href leaves the page's own site:
+ * an absolute `http(s)` URL or a protocol-relative one. Relative paths,
+ * fragments and `mailto:` stay in place and keep the plain link treatment.
+ */
+function isExternalHref(href: string): boolean {
+  return /^(?:https?:)?\/\//i.test(href);
+}
+
+/**
+ * Announces to assistive tech that an external link opens a new tab (WCAG
+ * technique G201), since the visual icon is decorative. Static literals, never
+ * user data; chosen by the same base-language test as the label packs.
+ */
+const NEW_TAB_NOTICE_EN = '(opens in a new tab)';
+const NEW_TAB_NOTICE_JA = '（新しいタブで開きます）';
+
+/** Ensure the `noopener` token is present in a static `rel` value. */
+function withNoopener(rel: string | undefined): string {
+  const tokens = (rel ?? '').split(/\s+/).filter(Boolean);
+  return (tokens.includes('noopener') ? tokens : [...tokens, 'noopener']).join(' ');
+}
+
+interface AnchorOptions {
+  /** Static `rel` value; an external link always gains `noopener`. */
+  rel?: string;
+  /** Static class name for the `<a>`. */
+  className?: string;
+  /**
+   * Whether to append the external-link icon after the inner HTML (default
+   * true). A caller that places the icon inside its own inner markup (e.g. next
+   * to a label that sits before a type pill) passes false.
+   */
+  icon?: boolean;
+  /**
+   * An explicit accessible name. On an external link the new-tab notice is
+   * folded into it, because an `aria-label` hides the inner hidden notice.
+   */
+  ariaLabel?: string;
+}
+
+/** Renders one `<a>` around already-escaped inner HTML. See {@link makeAnchor}. */
+type Anchor = (href: string, innerEscaped: string, opts?: AnchorOptions) => string;
+
+/**
+ * Build the page's single anchor renderer for one locale. Every link that
+ * leaves the site ({@link isExternalHref}) gets the same treatment: it opens in
+ * a new tab (`target="_blank"` with `rel` carrying `noopener`), shows the
+ * external-link icon after its text, and carries a visually-hidden new-tab
+ * notice for screen readers. Any other link renders exactly as given.
+ */
+function makeAnchor(locale: string): Anchor {
+  const notice = isJapaneseLocale(locale) ? NEW_TAB_NOTICE_JA : NEW_TAB_NOTICE_EN;
+  return (href, innerEscaped, opts = {}) => {
+    const cls = opts.className ? ` class="${opts.className}"` : '';
+    const hrefAttr = ` href="${escapeHtml(href)}"`;
+    if (!isExternalHref(href)) {
+      const rel = opts.rel ? ` rel="${opts.rel}"` : '';
+      const aria =
+        opts.ariaLabel !== undefined ? ` aria-label="${escapeHtml(opts.ariaLabel)}"` : '';
+      return `<a${cls}${hrefAttr}${rel}${aria}>${innerEscaped}</a>`;
+    }
+    const attrs = `${cls}${hrefAttr} target="_blank" rel="${withNoopener(opts.rel)}"`;
+    const icon = opts.icon === false ? '' : EXTERNAL_ICON;
+    if (opts.ariaLabel !== undefined) {
+      const name = escapeHtml(`${opts.ariaLabel} ${notice}`);
+      return `<a${attrs} aria-label="${name}">${innerEscaped}${icon}</a>`;
+    }
+    // The leading space keeps the computed accessible name from running the
+    // notice into the link text ("Acme (opens in a new tab)", not "Acme(opens…").
+    return `<a${attrs}>${innerEscaped}${icon}<span class="visually-hidden"> ${escapeHtml(notice)}</span></a>`;
+  };
 }
 
 /**
@@ -561,16 +631,18 @@ function externalLink(url: string, innerEscaped: string): string {
  */
 type EntriesVariant = 'timeline' | 'cards';
 
-function renderEntry(entry: EntryView): string {
+function renderEntry(entry: EntryView, a: Anchor): string {
   const headHref = entry.url ? safeUrl(entry.url) : undefined;
   const heading = headHref
-    ? externalLink(headHref, escapeHtml(entry.heading))
+    ? a(headHref, escapeHtml(entry.heading), { rel: 'noopener' })
     : escapeHtml(entry.heading);
   const parts = [`<h3>${heading}</h3>`];
   if (entry.role) parts.push(`<p class="role-badge">${escapeHtml(entry.role)}</p>`);
   if (entry.sub) {
     const subHref = entry.subUrl ? safeUrl(entry.subUrl) : undefined;
-    const sub = subHref ? externalLink(subHref, escapeHtml(entry.sub)) : escapeHtml(entry.sub);
+    const sub = subHref
+      ? a(subHref, escapeHtml(entry.sub), { rel: 'noopener' })
+      : escapeHtml(entry.sub);
     parts.push(`<p class="sub">${sub}</p>`);
   }
   // `entry.dates` is already an escaped HTML fragment from `dateRange` (localized
@@ -595,11 +667,16 @@ function renderEntry(entry: EntryView): string {
 }
 
 /** Render a `<section>` of entries, or `''` when there are none. */
-function entryList(title: string, entries: readonly EntryView[], variant?: EntriesVariant): string {
+function entryList(
+  a: Anchor,
+  title: string,
+  entries: readonly EntryView[],
+  variant?: EntriesVariant,
+): string {
   if (entries.length === 0) return '';
   const cls = variant ? `entries entries--${variant}` : 'entries';
   return `<section><h2>${escapeHtml(title)}</h2><ul class="${cls}">${entries
-    .map(renderEntry)
+    .map((entry) => renderEntry(entry, a))
     .join('')}</ul></section>`;
 }
 
@@ -670,18 +747,24 @@ function linkTypePill(link: LocalizedLink, label: string): string {
   return `<span class="link-type">${escapeHtml(display)}</span>`;
 }
 
-/** Render one link as a pill: brand glyph (when resolvable) + label + type pill. */
-function renderLinkItem(link: LocalizedLink): string {
+/**
+ * Render one link as a pill: brand glyph (when resolvable) + label + type pill.
+ * An external link's icon sits right after the label, inside `.link-main`, so
+ * it stays next to the text rather than being pushed to the trailing edge with
+ * the type pill.
+ */
+function renderLinkItem(link: LocalizedLink, a: Anchor): string {
   const label = link.label ?? link.url;
-  const main = `<span class="link-main">${brandIconForLink(link)}<span>${escapeHtml(label)}</span></span>`;
+  const href = safeUrl(link.url);
+  const icon = href && isExternalHref(href) ? EXTERNAL_ICON : '';
+  const main = `<span class="link-main">${brandIconForLink(link)}<span>${escapeHtml(label)}${icon}</span></span>`;
   // The type pill only names the platform when there is no owner label (the main
   // text is then the URL); an explicit label is authoritative, so no pill.
   const pill = link.label == null ? linkTypePill(link, label) : '';
-  const href = safeUrl(link.url);
   // rel="me" declares these as the owner's own profiles (IndieWeb / Mastodon
   // verification); noopener hardens the external navigation.
   return href
-    ? `<li><a href="${escapeHtml(href)}" rel="me noopener">${main}${pill}</a></li>`
+    ? `<li>${a(href, `${main}${pill}`, { rel: 'me noopener', icon: false })}</li>`
     : `<li>${main}${pill}</li>`;
 }
 
@@ -694,11 +777,15 @@ function byOrder(a: LocalizedLink, b: LocalizedLink): number {
  * The featured links — a top-of-page pill grid (a `<nav>`, no visible heading).
  * Sorted by `order`; `''` when there are no featured links.
  */
-function renderFeaturedLinks(links: LocalizedTakuhon['links'], ariaLabel: string): string {
+function renderFeaturedLinks(
+  links: LocalizedTakuhon['links'],
+  ariaLabel: string,
+  a: Anchor,
+): string {
   const featured = links.filter((l) => l.featured === true).sort(byOrder);
   if (featured.length === 0) return '';
   return `<nav class="featured-links" aria-label="${escapeHtml(ariaLabel)}"><ul>${featured
-    .map(renderLinkItem)
+    .map((link) => renderLinkItem(link, a))
     .join('')}</ul></nav>`;
 }
 
@@ -707,11 +794,11 @@ function renderFeaturedLinks(links: LocalizedTakuhon['links'], ariaLabel: string
  * Sorted by `order`; `''` when every link is featured. This section is pinned
  * to the bottom of the page (below the reorderable content sections).
  */
-function renderOtherLinks(links: LocalizedTakuhon['links'], heading: string): string {
+function renderOtherLinks(links: LocalizedTakuhon['links'], heading: string, a: Anchor): string {
   const others = links.filter((l) => l.featured !== true).sort(byOrder);
   if (others.length === 0) return '';
   return `<section class="other-links"><h2>${escapeHtml(heading)}</h2><ul>${others
-    .map(renderLinkItem)
+    .map((link) => renderLinkItem(link, a))
     .join('')}</ul></section>`;
 }
 
@@ -795,13 +882,15 @@ function hostLabel(url: string): string {
  * falls back to the host when absent. Rendered as a plain (non-link) span when
  * the URL is unsafe, so the label is never dropped but no unsafe href is emitted.
  */
-function secondaryLinkPill(link: LocalizedSecondaryLink): string {
+function secondaryLinkPill(link: LocalizedSecondaryLink, a: Anchor): string {
   const label = escapeHtml(link.label ?? hostLabel(link.url));
   const href = safeUrl(link.url);
   const glyph = href ? brandIconForHost(link.url) : '';
-  const inner = `${glyph}<span>${label}</span>`;
+  // As with the link pills, an external link's icon sits right after the label.
+  const icon = href && isExternalHref(href) ? EXTERNAL_ICON : '';
+  const inner = `${glyph}<span>${label}${icon}</span>`;
   return href
-    ? `<a class="vol-secondary" href="${escapeHtml(href)}" rel="noopener">${inner}</a>`
+    ? a(href, inner, { rel: 'noopener', className: 'vol-secondary', icon: false })
     : `<span class="vol-secondary">${inner}</span>`;
 }
 
@@ -813,16 +902,20 @@ function secondaryLinkPill(link: LocalizedSecondaryLink): string {
  * "involved with" list rather than a dated timeline. Returns `''` when there
  * are none.
  */
-function renderVolunteering(items: readonly LocalizedVolunteering[], heading: string): string {
+function renderVolunteering(
+  items: readonly LocalizedVolunteering[],
+  heading: string,
+  a: Anchor,
+): string {
   if (items.length === 0) return '';
   const li = (v: LocalizedVolunteering): string => {
     const orgHref = v.url ? safeUrl(v.url) : undefined;
     const org = orgHref
-      ? externalLink(orgHref, escapeHtml(v.organization))
+      ? a(orgHref, escapeHtml(v.organization), { rel: 'noopener' })
       : escapeHtml(v.organization);
     const role = v.role ? `<p class="vol-role">${escapeHtml(v.role)}</p>` : '';
     const desc = v.description ? `<p class="vol-desc">${escapeHtml(v.description)}</p>` : '';
-    const secondary = v.secondaryLink ? secondaryLinkPill(v.secondaryLink) : '';
+    const secondary = v.secondaryLink ? secondaryLinkPill(v.secondaryLink, a) : '';
     // `.vol-head` groups the org + role as the entry's head, kept apart from the
     // description and secondary-link body. It carries no layout CSS now that the
     // two lines stack as blocks — it is retained as a stable grouping hook, not
@@ -842,13 +935,17 @@ function renderLanguages(languages: LocalizedTakuhon['languages'], heading: stri
   return `<section><h2>${escapeHtml(heading)}</h2><ul class="entries">${items}</ul></section>`;
 }
 
-function renderRecommendations(recs: LocalizedTakuhon['recommendations'], heading: string): string {
+function renderRecommendations(
+  recs: LocalizedTakuhon['recommendations'],
+  heading: string,
+  a: Anchor,
+): string {
   if (recs.length === 0) return '';
   const items = recs
     .map((r) => {
       const authorHref = r.author.url ? safeUrl(r.author.url) : undefined;
       const name = authorHref
-        ? `<a href="${escapeHtml(authorHref)}">${escapeHtml(r.author.name)}</a>`
+        ? a(authorHref, escapeHtml(r.author.name))
         : escapeHtml(r.author.name);
       const caption = [name, r.author.headline ? escapeHtml(r.author.headline) : '']
         .filter(Boolean)
@@ -860,7 +957,7 @@ function renderRecommendations(recs: LocalizedTakuhon['recommendations'], headin
   return `<section><h2>${escapeHtml(heading)}</h2>${items}</section>`;
 }
 
-function renderContact(contact: LocalizedTakuhon['contact'], heading: string): string {
+function renderContact(contact: LocalizedTakuhon['contact'], heading: string, a: Anchor): string {
   const items: string[] = [];
   if (contact.email) {
     items.push(
@@ -869,7 +966,7 @@ function renderContact(contact: LocalizedTakuhon['contact'], heading: string): s
   }
   const formHref = contact.formUrl ? safeUrl(contact.formUrl) : undefined;
   if (formHref) {
-    items.push(`<li><a href="${escapeHtml(formHref)}">Contact form</a></li>`);
+    items.push(`<li>${a(formHref, 'Contact form')}</li>`);
   }
   if (items.length === 0) return '';
   return `<section><h2>${escapeHtml(heading)}</h2><ul class="entries">${items.join('')}</ul></section>`;
@@ -925,7 +1022,7 @@ function highlightBadge(h: LocalizedHighlight): string {
  * semantics are preserved; the CTA is `aria-hidden` since the link's aria-label
  * already carries it.
  */
-function renderHighlightCard(h: LocalizedHighlight, locale: string): string {
+function renderHighlightCard(h: LocalizedHighlight, locale: string, a: Anchor): string {
   const imgSrc = h.image ? safeUrl(h.image) : undefined;
   const img = imgSrc
     ? `<div class="highlight-thumb"><img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(h.alt)}" loading="lazy" decoding="async"></div>`
@@ -934,8 +1031,10 @@ function renderHighlightCard(h: LocalizedHighlight, locale: string): string {
   const name = platformDisplay(h.platform);
   const cta = isJapaneseLocale(locale) ? `${name}で見る` : `View on ${name}`;
   const title = escapeHtml(h.title);
+  // The card's external-link icon lives on the visible CTA below (instead of its
+  // arrow), so the title link itself carries none.
   const titleEl = href
-    ? `<h3 class="highlight-title"><a href="${escapeHtml(href)}" rel="noopener" aria-label="${escapeHtml(`${h.title} — ${cta}`)}">${title}</a></h3>`
+    ? `<h3 class="highlight-title">${a(href, title, { rel: 'noopener', ariaLabel: `${h.title} — ${cta}`, icon: false })}</h3>`
     : `<h3 class="highlight-title">${title}</h3>`;
   // `timeTag` returns an already-escaped <time> fragment, so it is inserted raw.
   const date = h.postedAt ? `<p class="highlight-date">${timeTag(h.postedAt, locale)}</p>` : '';
@@ -944,8 +1043,11 @@ function renderHighlightCard(h: LocalizedHighlight, locale: string): string {
     h.tags && h.tags.length > 0
       ? `<ul class="tags">${h.tags.map((t) => `<li>${escapeHtml(t)}</li>`).join('')}</ul>`
       : '';
+  // An external post shows the same external-link icon as every other link that
+  // leaves the site; an on-site one keeps the plain arrow.
+  const ctaGlyph = href && isExternalHref(href) ? EXTERNAL_ICON : ' →';
   const ctaEl = href
-    ? `<span class="highlight-cta" aria-hidden="true">${escapeHtml(cta)} →</span>`
+    ? `<span class="highlight-cta" aria-hidden="true">${escapeHtml(cta)}${ctaGlyph}</span>`
     : '';
   return `<li class="highlight-card">${img}<div class="highlight-body">${highlightBadge(h)}${titleEl}${date}${desc}${tags}${ctaEl}</div></li>`;
 }
@@ -960,10 +1062,11 @@ function renderHighlights(
   heading: string,
   intro: string | undefined,
   locale: string,
+  a: Anchor,
 ): string {
   if (items.length === 0) return '';
   const introEl = intro ? `<p class="highlights-intro">${escapeHtml(intro)}</p>` : '';
-  const cards = items.map((h) => renderHighlightCard(h, locale)).join('');
+  const cards = items.map((h) => renderHighlightCard(h, locale, a)).join('');
   return `<section class="highlights"><h2>${escapeHtml(heading)}</h2>${introEl}<ul class="highlights-track" role="list">${cards}</ul></section>`;
 }
 
@@ -1024,6 +1127,9 @@ export function renderProfileHtml(input: RenderInput): string {
   };
   const omit = new Set<SectionKey>(input.omitSections ?? []);
   const keep = (key: SectionKey, html: string): string => (omit.has(key) ? '' : html);
+  // One anchor renderer for the whole page, so every link that leaves the site
+  // gets the same new-tab / icon / screen-reader treatment.
+  const a = makeAnchor(locale);
 
   // Every date range on the page uses the locale-appropriate separator (wave
   // dash for Japanese, en-dash otherwise) and the resolved locale; this closure
@@ -1070,6 +1176,7 @@ export function renderProfileHtml(input: RenderInput): string {
   const sections: Record<SectionKey, string> = {
     about: renderBio(p.bio, L.about),
     careers: entryList(
+      a,
       L.careers,
       d.careers.map((c) => ({
         heading: c.role,
@@ -1082,6 +1189,7 @@ export function renderProfileHtml(input: RenderInput): string {
       'timeline',
     ),
     projects: entryList(
+      a,
       L.projects,
       d.projects.map((x) => ({
         heading: x.title,
@@ -1094,10 +1202,11 @@ export function renderProfileHtml(input: RenderInput): string {
       })),
       'cards',
     ),
-    volunteering: renderVolunteering(d.volunteering, L.volunteering),
+    volunteering: renderVolunteering(d.volunteering, L.volunteering, a),
     skills: renderSkills(d.skills, d.settings.skillCategories, L.skills),
     activity: renderActivity(input.activitySnapshot, L.activity),
     education: entryList(
+      a,
       L.education,
       d.education.map((e) => {
         const degree = nonEmpty([e.degree, e.fieldOfStudy], ', ');
@@ -1111,6 +1220,7 @@ export function renderProfileHtml(input: RenderInput): string {
       }),
     ),
     certifications: entryList(
+      a,
       L.certifications,
       d.certifications.map((c) => ({
         heading: c.title,
@@ -1120,6 +1230,7 @@ export function renderProfileHtml(input: RenderInput): string {
       })),
     ),
     publications: entryList(
+      a,
       L.publications,
       d.publications.map((x) => ({
         heading: x.title,
@@ -1130,6 +1241,7 @@ export function renderProfileHtml(input: RenderInput): string {
       })),
     ),
     honors: entryList(
+      a,
       L.honors,
       d.honors.map((x) => ({
         heading: x.title,
@@ -1140,6 +1252,7 @@ export function renderProfileHtml(input: RenderInput): string {
       })),
     ),
     memberships: entryList(
+      a,
       L.memberships,
       d.memberships.map((x) => ({
         heading: x.role ?? x.organization,
@@ -1150,6 +1263,7 @@ export function renderProfileHtml(input: RenderInput): string {
       })),
     ),
     courses: entryList(
+      a,
       L.courses,
       d.courses.map((x) => ({
         heading: x.title,
@@ -1160,6 +1274,7 @@ export function renderProfileHtml(input: RenderInput): string {
       })),
     ),
     patents: entryList(
+      a,
       L.patents,
       d.patents.map((x) => ({
         heading: x.title,
@@ -1170,6 +1285,7 @@ export function renderProfileHtml(input: RenderInput): string {
       })),
     ),
     testScores: entryList(
+      a,
       L.testScores,
       d.testScores.map((x) => ({
         heading: `${x.title}: ${x.score}`,
@@ -1179,9 +1295,9 @@ export function renderProfileHtml(input: RenderInput): string {
       })),
     ),
     languages: renderLanguages(d.languages, L.languages),
-    recommendations: renderRecommendations(d.recommendations, L.recommendations),
-    highlights: renderHighlights(d.highlights, L.highlights, d.settings.highlightsIntro, locale),
-    contact: renderContact(d.contact, L.contact),
+    recommendations: renderRecommendations(d.recommendations, L.recommendations, a),
+    highlights: renderHighlights(d.highlights, L.highlights, d.settings.highlightsIntro, locale, a),
+    contact: renderContact(d.contact, L.contact, a),
   };
 
   const localeNavHtml =
@@ -1205,9 +1321,9 @@ export function renderProfileHtml(input: RenderInput): string {
   const body = [
     renderHeader(p, localeNavHtml),
     // Featured links at the top; the remaining links are a fixed bottom section.
-    renderFeaturedLinks(d.links, L.featuredLinks),
+    renderFeaturedLinks(d.links, L.featuredLinks, a),
     ...orderedKeys.map((key) => keep(key, sections[key])),
-    renderOtherLinks(d.links, L.otherLinks),
+    renderOtherLinks(d.links, L.otherLinks, a),
     input.slots?.mainEnd ?? '',
   ]
     .filter(Boolean)
@@ -1227,7 +1343,7 @@ export function renderProfileHtml(input: RenderInput): string {
   const licenseLine = spdx ? `<p class="license">${licenseText}</p>` : '';
   const poweredByLine =
     d.settings.showPoweredBy !== false
-      ? `<p class="powered-by">${escapeHtml(L.poweredBy)} <a href="https://takuhon.org/" rel="noopener">Takuhon</a></p>`
+      ? `<p class="powered-by">${escapeHtml(L.poweredBy)} ${a('https://takuhon.org/', 'Takuhon', { rel: 'noopener' })}</p>`
       : '';
   const footerInner = `${licenseLine}${poweredByLine}`;
   const footer = footerInner ? `<footer class="powered">${footerInner}</footer>` : '';
