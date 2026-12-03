@@ -24,12 +24,50 @@ export function escapeHtml(value: string): string {
  * `mailto:` are. This blocks `javascript:`, `data:`, `vbscript:`, etc. — the
  * schema validates only a generic URI, so a hostile document could otherwise
  * smuggle an executable scheme into the generated page.
+ *
+ * The scheme is read from the form a browser resolves ({@link
+ * browserUrlForm}), not the raw string: `java<TAB>script:` or a leading
+ * control character would otherwise look relative here while the browser
+ * resolves it to `javascript:`. That resolved form is also what is returned,
+ * rather than rejecting the value: the emitted `href`/`src` is then exactly the
+ * string that was checked, and a usable link that merely carries a stray
+ * newline keeps working, since the browser drops those characters anyway.
  */
 export function safeUrl(url: string): string | undefined {
-  const trimmed = url.trim();
-  const scheme = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(trimmed)?.[1]?.toLowerCase();
-  if (scheme === undefined) return trimmed; // relative / protocol-relative / fragment
-  return scheme === 'http' || scheme === 'https' || scheme === 'mailto' ? trimmed : undefined;
+  const resolved = browserUrlForm(url);
+  const scheme = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(resolved)?.[1]?.toLowerCase();
+  if (scheme === undefined) return resolved; // relative / protocol-relative / fragment
+  return scheme === 'http' || scheme === 'https' || scheme === 'mailto' ? resolved : undefined;
+}
+
+/**
+ * Whether a character is dropped from either end of a URL: a C0 control or
+ * space (U+0000–U+0020), which the WHATWG URL parser strips, or any other
+ * whitespace `String.prototype.trim` removes. Both sets go in one predicate so
+ * no order of stripping can leave one hidden behind the other (`trim()` alone
+ * stops at a control character after a no-break space).
+ */
+function isEdgeStrippable(char: string): boolean {
+  return char.charCodeAt(0) <= 0x20 || char.trim() === '';
+}
+
+/**
+ * The form a browser parses an `href`/`src` value in: the WHATWG URL parser
+ * drops leading and trailing C0 controls and spaces, and every ASCII tab, line
+ * feed and carriage return anywhere in the string, before it reads the scheme.
+ * Walked by char code to keep control characters out of regex literals.
+ */
+function browserUrlForm(url: string): string {
+  let start = 0;
+  let end = url.length;
+  while (start < end && isEdgeStrippable(url.charAt(start))) start++;
+  while (end > start && isEdgeStrippable(url.charAt(end - 1))) end--;
+  let out = '';
+  for (let i = start; i < end; i++) {
+    const code = url.charCodeAt(i);
+    if (code !== 0x09 && code !== 0x0a && code !== 0x0d) out += url.charAt(i);
+  }
+  return out;
 }
 
 /**
