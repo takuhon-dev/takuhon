@@ -548,11 +548,23 @@ const EXTERNAL_ICON =
 
 /**
  * Whether an (already {@link safeUrl}-vetted) href leaves the page's own site:
- * an absolute `http(s)` URL or a protocol-relative one. Relative paths,
- * fragments and `mailto:` stay in place and keep the plain link treatment.
+ * any `http:`/`https:` URL (with or without slashes after the scheme) or a
+ * protocol-relative one. Relative paths, fragments and `mailto:` stay in place
+ * and keep the plain link treatment.
+ *
+ * Matched on the form a browser resolves, not the raw string: browsers drop
+ * ASCII tab/newline anywhere in a URL and leading control characters or
+ * spaces, and treat a backslash as a slash, so `ht<TAB>tps://x`, `\\x` and
+ * `/\x` all leave the site. A scheme-only `http:x` can resolve on-site when the
+ * page itself is served over the same scheme; it is still treated as external,
+ * since the off-site treatment on an on-site link is harmless.
  */
 function isExternalHref(href: string): boolean {
-  return /^(?:https?:)?\/\//i.test(href);
+  // Skip leading C0 controls and spaces (code points up to U+0020).
+  let start = 0;
+  while (start < href.length && href.charCodeAt(start) <= 0x20) start++;
+  const resolved = href.slice(start).replace(/[\t\n\r]/g, '');
+  return /^(?:https?:|[\\/]{2})/i.test(resolved);
 }
 
 /**
@@ -749,9 +761,9 @@ function linkTypePill(link: LocalizedLink, label: string): string {
 
 /**
  * Render one link as a pill: brand glyph (when resolvable) + label + type pill.
- * An external link's icon sits right after the label, inside `.link-main`, so
- * it stays next to the text rather than being pushed to the trailing edge with
- * the type pill.
+ * An external link's icon follows the label inside `.link-main`, so it is not
+ * pushed to the trailing edge with the type pill. (A long unlabeled URL can
+ * still wrap, leaving the icon alone on the last line.)
  */
 function renderLinkItem(link: LocalizedLink, a: Anchor): string {
   const label = link.label ?? link.url;

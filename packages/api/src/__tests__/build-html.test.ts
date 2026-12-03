@@ -835,11 +835,13 @@ describe('renderProfileHtml() default layout (bio-derived)', () => {
     );
   });
 
-  it('links an on-site project title in the same tab, without the external-link icon', () => {
+  it('links a mailto: project title in the same tab, without the external-link icon', () => {
     const html = render(
-      localized({ projects: [{ id: 'p', title: { en: 'Alpha' }, url: '/work/alpha' }] }),
+      localized({
+        projects: [{ id: 'p', title: { en: 'Alpha' }, url: 'mailto:alpha@example.com' }],
+      }),
     );
-    expect(html).toContain('<h3><a href="/work/alpha" rel="noopener">Alpha</a></h3>');
+    expect(html).toContain('<h3><a href="mailto:alpha@example.com" rel="noopener">Alpha</a></h3>');
   });
 
   it('renders volunteering with the org and role stacked as block lines and no dates', () => {
@@ -1194,10 +1196,10 @@ describe('renderProfileHtml() highlights (selected posts)', () => {
     );
   });
 
-  it('keeps the plain arrow and same-tab link for an on-site post', () => {
-    const html = render(localized(oneHighlight({ url: '/posts/shipped' })));
+  it('keeps the plain arrow and same-tab link for a post that does not leave the site', () => {
+    const html = render(localized(oneHighlight({ url: 'mailto:pat@example.com' })));
     expect(html).toContain(
-      '<h3 class="highlight-title"><a href="/posts/shipped" rel="noopener" aria-label="Shipped a thing — View on GitHub">Shipped a thing</a></h3>',
+      '<h3 class="highlight-title"><a href="mailto:pat@example.com" rel="noopener" aria-label="Shipped a thing — View on GitHub">Shipped a thing</a></h3>',
     );
     expect(html).toContain(
       '<span class="highlight-cta" aria-hidden="true">View on GitHub →</span>',
@@ -1340,13 +1342,12 @@ describe('renderProfileHtml() highlights (selected posts)', () => {
 
 describe('renderProfileHtml() external links (one convention for every off-site link)', () => {
   // Every anchor emitter on the page, each fed an off-site URL and (where the
-  // field allows it) an on-site one, so the convention is checked page-wide.
+  // field allows it) a `mailto:` one, so the convention is checked page-wide.
   const doc = {
     links: [
       { id: 'gh', type: 'github', url: 'https://github.com/pat', featured: true, order: 1 },
       { id: 'proto', type: 'website', url: '//cdn.example/pat', label: { en: 'Mirror' } },
       { id: 'mail', type: 'email', url: 'mailto:pat@example.com', label: { en: 'Mail' } },
-      { id: 'cv', type: 'custom', url: '/cv', label: { en: 'CV' } },
     ],
     careers: [
       {
@@ -1359,7 +1360,7 @@ describe('renderProfileHtml() external links (one convention for every off-site 
     ],
     projects: [
       { id: 'p1', title: { en: 'Alpha' }, url: 'https://alpha.example' },
-      { id: 'p2', title: { en: 'Beta' }, url: '/work/beta' },
+      { id: 'p2', title: { en: 'Beta' }, url: 'mailto:beta@example.com' },
     ],
     volunteering: [
       {
@@ -1424,7 +1425,7 @@ describe('renderProfileHtml() external links (one convention for every off-site 
     expect(html).toContain('<span class="highlight-cta" aria-hidden="true">View on GitHub<svg');
   });
 
-  it('leaves on-site, mailto, skip and locale links in the same tab with no icon or notice', () => {
+  it('leaves mailto, skip and locale links in the same tab with no icon or notice', () => {
     const html = render(localized(doc), {
       localeNav: [
         { locale: 'en', href: '/', current: true },
@@ -1435,9 +1436,8 @@ describe('renderProfileHtml() external links (one convention for every off-site 
     expect(internal.map((x) => x.href).sort()).toEqual(
       [
         '#main',
-        '/cv',
         '/ja/',
-        '/work/beta',
+        'mailto:beta@example.com',
         'mailto:pat@example.com',
         'mailto:pat@example.com',
       ].sort(),
@@ -1474,6 +1474,30 @@ describe('renderProfileHtml() external links (one convention for every off-site 
     const html = render(ja);
     expect(html).toContain('<span class="visually-hidden"> （新しいタブで開きます）</span>');
     expect(html).not.toContain('(opens in a new tab)');
+  });
+
+  it('treats every href a browser resolves off-site as external', () => {
+    // Each resolves to another host in a browser: a slash-less or one-slash
+    // http(s) URL, backslash forms (a backslash is a slash in http(s) URLs), and
+    // a tab inside / a control character before the scheme (both are dropped).
+    const urls = [
+      'http:a.example',
+      'https:/a.example',
+      '\\\\a.example',
+      '/\\a.example',
+      '\\/a.example',
+      'ht\ttps://a.example',
+      '/\t/a.example',
+      '\u0001https://a.example',
+    ];
+    const html = render(
+      localized({
+        projects: urls.map((url, i) => ({ id: `p${i}`, title: { en: `P${i}` }, url })),
+      }),
+    );
+    const cards = /<ul class="entries entries--cards">[\s\S]*?<\/ul><\/section>/.exec(html)?.[0];
+    const blank = [...(cards ?? '').matchAll(/<a\b[^>]*target="_blank"[^>]*>/g)];
+    expect(blank).toHaveLength(urls.length);
   });
 
   it('ships the visually-hidden utility in the stylesheet', () => {
