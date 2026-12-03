@@ -412,10 +412,11 @@ describe('renderProfileHtml() links (brand icons + featured/other split)', () =>
     expect(html).toContain('fill="currentColor"');
     // The glyph is inline SVG — never an <img> — so no img-src is needed.
     expect(html).not.toContain('<img');
-    // website has no brand mark: its list item carries a link-main but no svg.
+    // website has no brand mark: its list item carries a link-main but no brand
+    // svg (only the external-link icon every off-site link carries).
     const other = linkGroup(html, 'other-links');
     expect(other).toContain('Home');
-    expect(other).not.toContain('<svg');
+    expect(other).not.toContain('<svg class="brand-icon"');
   });
 
   it('marks links rel="me noopener" and drops unsafe URLs to plain text', () => {
@@ -821,7 +822,7 @@ describe('renderProfileHtml() default layout (bio-derived)', () => {
     // external-link affordance icon.
     expect(html).toContain('<h3>Engineer</h3>');
     expect(html).toContain(
-      '<p class="sub"><a href="https://acme.example" rel="noopener">Acme<svg class="external-icon"',
+      '<p class="sub"><a href="https://acme.example" target="_blank" rel="noopener">Acme<svg class="external-icon"',
     );
   });
 
@@ -830,8 +831,17 @@ describe('renderProfileHtml() default layout (bio-derived)', () => {
       localized({ projects: [{ id: 'p', title: { en: 'Alpha' }, url: 'https://alpha.example' }] }),
     );
     expect(html).toContain(
-      '<h3><a href="https://alpha.example" rel="noopener">Alpha<svg class="external-icon"',
+      '<h3><a href="https://alpha.example" target="_blank" rel="noopener">Alpha<svg class="external-icon"',
     );
+  });
+
+  it('links a mailto: project title in the same tab, without the external-link icon', () => {
+    const html = render(
+      localized({
+        projects: [{ id: 'p', title: { en: 'Alpha' }, url: 'mailto:alpha@example.com' }],
+      }),
+    );
+    expect(html).toContain('<h3><a href="mailto:alpha@example.com" rel="noopener">Alpha</a></h3>');
   });
 
   it('renders volunteering with the org and role stacked as block lines and no dates', () => {
@@ -875,9 +885,10 @@ describe('renderProfileHtml() default layout (bio-derived)', () => {
       }),
     );
     expect(html).toContain(
-      '<a class="vol-secondary" href="https://github.com/oss-project" rel="noopener">',
+      '<a class="vol-secondary" href="https://github.com/oss-project" target="_blank" rel="noopener">',
     );
-    expect(html).toContain('<span>GitHub organization</span>');
+    // The external-link icon sits right after the label, inside its span.
+    expect(html).toContain('<span>GitHub organization<svg class="external-icon"');
     // The glyph is resolved from the URL host (github.com), decorative.
     expect(/<a class="vol-secondary"[^>]*><svg class="brand-icon"/.test(html)).toBe(true);
   });
@@ -897,7 +908,7 @@ describe('renderProfileHtml() default layout (bio-derived)', () => {
       }),
     );
     // `www.` is dropped from the derived host label.
-    expect(html).toContain('<span>example.org</span>');
+    expect(html).toContain('<span>example.org<svg class="external-icon"');
   });
 
   it('never renders an empty label for a host-less secondary link (mailto: fallback)', () => {
@@ -955,7 +966,10 @@ describe('renderProfileHtml() default layout (bio-derived)', () => {
     expect(html).toContain('<footer class="powered">');
     expect(html).toContain('<p class="license">© 2026 Pat Rivera — CC0-1.0</p>');
     expect(html).toContain(
-      '<p class="powered-by">Powered by <a href="https://takuhon.org/" rel="noopener">Takuhon</a></p>',
+      '<p class="powered-by">Powered by <a href="https://takuhon.org/" target="_blank" rel="noopener">Takuhon<svg class="external-icon"',
+    );
+    expect(html).toContain(
+      '<span class="visually-hidden"> (opens in a new tab)</span></a></p></footer>',
     );
   });
 
@@ -1171,9 +1185,21 @@ describe('renderProfileHtml() highlights (selected posts)', () => {
     expect(html).toContain('<li class="highlight-card">');
     expect(html).toContain('<div class="highlight-thumb"><img src="/images/social/h1.jpg"');
     expect(html).toContain('loading="lazy"');
-    // Stretched-link title with a CTA-bearing aria-label.
+    // Stretched-link title opening in a new tab, with a CTA- and notice-bearing
+    // aria-label (an aria-label hides any inner hidden notice).
     expect(html).toContain(
-      '<h3 class="highlight-title"><a href="https://github.com/pat/repo" rel="noopener" aria-label="Shipped a thing — View on GitHub">Shipped a thing</a></h3>',
+      '<h3 class="highlight-title"><a href="https://github.com/pat/repo" target="_blank" rel="noopener" aria-label="Shipped a thing — View on GitHub (opens in a new tab)">Shipped a thing</a></h3>',
+    );
+    // The external-link icon replaces the CTA arrow on an off-site post.
+    expect(html).toContain(
+      '<span class="highlight-cta" aria-hidden="true">View on GitHub<svg class="external-icon"',
+    );
+  });
+
+  it('keeps the plain arrow and same-tab link for a post that does not leave the site', () => {
+    const html = render(localized(oneHighlight({ url: 'mailto:pat@example.com' })));
+    expect(html).toContain(
+      '<h3 class="highlight-title"><a href="mailto:pat@example.com" rel="noopener" aria-label="Shipped a thing — View on GitHub">Shipped a thing</a></h3>',
     );
     expect(html).toContain(
       '<span class="highlight-cta" aria-hidden="true">View on GitHub →</span>',
@@ -1247,7 +1273,8 @@ describe('renderProfileHtml() highlights (selected posts)', () => {
       ),
     );
     expect(html).toContain('<h2>ピックアップ投稿</h2>');
-    expect(html).toContain('Xで見る →');
+    expect(html).toContain('Xで見る<svg class="external-icon"');
+    expect(html).toContain('aria-label="やあ — Xで見る （新しいタブで開きます）"');
   });
 
   it('escapes highlight-derived text (title, alt) — no markup injection', () => {
@@ -1310,5 +1337,171 @@ describe('renderProfileHtml() highlights (selected posts)', () => {
       }),
     );
     expect(html.indexOf('First')).toBeLessThan(html.indexOf('Second'));
+  });
+});
+
+describe('renderProfileHtml() external links (one convention for every off-site link)', () => {
+  // Every anchor emitter on the page, each fed an off-site URL and (where the
+  // field allows it) a `mailto:` one, so the convention is checked page-wide.
+  const doc = {
+    links: [
+      { id: 'gh', type: 'github', url: 'https://github.com/pat', featured: true, order: 1 },
+      { id: 'proto', type: 'website', url: '//cdn.example/pat', label: { en: 'Mirror' } },
+      { id: 'mail', type: 'email', url: 'mailto:pat@example.com', label: { en: 'Mail' } },
+    ],
+    careers: [
+      {
+        id: 'c',
+        organization: { en: 'Acme' },
+        role: { en: 'Engineer' },
+        url: 'https://acme.example',
+        startDate: '2020-01',
+      },
+    ],
+    projects: [
+      { id: 'p1', title: { en: 'Alpha' }, url: 'https://alpha.example' },
+      { id: 'p2', title: { en: 'Beta' }, url: 'mailto:beta@example.com' },
+    ],
+    volunteering: [
+      {
+        id: 'v',
+        organization: { en: 'OSS Project' },
+        role: { en: 'Maintainer' },
+        url: 'https://oss.example',
+        startDate: '2020-01',
+        secondaryLink: { url: 'https://github.com/oss-project' },
+      },
+    ],
+    recommendations: [
+      {
+        id: 'r',
+        body: { en: 'Great to work with.' },
+        author: { name: 'Sam', url: 'https://sam.example' },
+      },
+    ],
+    highlights: [
+      {
+        id: 'h',
+        platform: 'github',
+        url: 'https://github.com/pat/repo',
+        image: '/h.jpg',
+        alt: { en: 'img' },
+        title: { en: 'Post' },
+      },
+    ],
+    contact: { email: 'pat@example.com', showEmail: true, formUrl: 'https://forms.example/pat' },
+  };
+
+  /** Every `<a …>…</a>` element on the page, with its parsed attributes. */
+  function anchors(html: string): { attrs: string; inner: string; href: string }[] {
+    return [...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)].map((m) => ({
+      attrs: m[1] ?? '',
+      inner: m[2] ?? '',
+      href: /href="([^"]*)"/.exec(m[1] ?? '')?.[1] ?? '',
+    }));
+  }
+
+  const isExternal = (href: string): boolean => /^(?:https?:)?\/\//i.test(href);
+
+  it('opens every off-site link in a new tab with noopener, the icon, and a new-tab notice', () => {
+    const html = render(localized(doc), { year: 2026 });
+    const external = anchors(html).filter((x) => isExternal(x.href));
+    // links ×2, career, project, volunteering ×2, recommendation, highlight,
+    // contact form, Powered by.
+    expect(external).toHaveLength(10);
+    for (const x of external) {
+      expect(x.attrs, x.href).toContain('target="_blank"');
+      expect(/rel="[^"]*\bnoopener\b[^"]*"/.test(x.attrs), x.href).toBe(true);
+      const notice =
+        x.inner.includes('<span class="visually-hidden"> (opens in a new tab)</span>') ||
+        /aria-label="[^"]* \(opens in a new tab\)"/.test(x.attrs);
+      expect(notice, x.href).toBe(true);
+    }
+    // Every off-site anchor but the highlight title carries the icon itself; the
+    // highlight card shows it on its (aria-hidden) CTA instead.
+    const withIcon = external.filter((x) => x.inner.includes('<svg class="external-icon"'));
+    expect(withIcon.map((x) => x.href)).not.toContain('https://github.com/pat/repo');
+    expect(withIcon).toHaveLength(9);
+    expect(html).toContain('<span class="highlight-cta" aria-hidden="true">View on GitHub<svg');
+  });
+
+  it('leaves mailto, skip and locale links in the same tab with no icon or notice', () => {
+    const html = render(localized(doc), {
+      localeNav: [
+        { locale: 'en', href: '/', current: true },
+        { locale: 'ja', href: '/ja/', current: false },
+      ],
+    });
+    const internal = anchors(html).filter((x) => !isExternal(x.href));
+    expect(internal.map((x) => x.href).sort()).toEqual(
+      [
+        '#main',
+        '/ja/',
+        'mailto:beta@example.com',
+        'mailto:pat@example.com',
+        'mailto:pat@example.com',
+      ].sort(),
+    );
+    for (const x of internal) {
+      expect(x.attrs, x.href).not.toContain('target=');
+      expect(x.inner, x.href).not.toContain('external-icon');
+      expect(x.inner, x.href).not.toContain('visually-hidden');
+    }
+  });
+
+  it('keeps rel="me" on profile links and puts their icon right after the label', () => {
+    const html = render(localized(doc));
+    expect(html).toContain(
+      '<a href="https://github.com/pat" target="_blank" rel="me noopener"><span class="link-main"><svg class="brand-icon"',
+    );
+    // No owner label → the URL is the text and the type pill follows `.link-main`;
+    // the icon stays with the text, the notice closes the anchor.
+    expect(html).toContain('<span>https://github.com/pat<svg class="external-icon"');
+    expect(html).toContain(
+      '</svg></span></span><span class="link-type">GitHub</span><span class="visually-hidden"> (opens in a new tab)</span></a>',
+    );
+  });
+
+  it('announces the new tab in Japanese on a Japanese page', () => {
+    const ja = localized(
+      {
+        ...doc,
+        profile: { displayName: { en: 'Pat', ja: 'パット' } },
+        settings: { defaultLocale: 'en', availableLocales: ['en', 'ja'] },
+      },
+      'ja',
+    );
+    const html = render(ja);
+    expect(html).toContain('<span class="visually-hidden"> （新しいタブで開きます）</span>');
+    expect(html).not.toContain('(opens in a new tab)');
+  });
+
+  it('treats every href a browser resolves off-site as external', () => {
+    // Each resolves to another host in a browser: a slash-less or one-slash
+    // http(s) URL, backslash forms (a backslash is a slash in http(s) URLs), and
+    // a tab inside / a control character before the scheme (both are dropped).
+    const urls = [
+      'http:a.example',
+      'https:/a.example',
+      '\\\\a.example',
+      '/\\a.example',
+      '\\/a.example',
+      'ht\ttps://a.example',
+      '/\t/a.example',
+      '\u0001https://a.example',
+    ];
+    const html = render(
+      localized({
+        projects: urls.map((url, i) => ({ id: `p${i}`, title: { en: `P${i}` }, url })),
+      }),
+    );
+    const cards = /<ul class="entries entries--cards">[\s\S]*?<\/ul><\/section>/.exec(html)?.[0];
+    const blank = [...(cards ?? '').matchAll(/<a\b[^>]*target="_blank"[^>]*>/g)];
+    expect(blank).toHaveLength(urls.length);
+  });
+
+  it('ships the visually-hidden utility in the stylesheet', () => {
+    const html = render(localized());
+    expect(html).toContain('.visually-hidden{position:absolute;width:1px;height:1px;');
   });
 });
