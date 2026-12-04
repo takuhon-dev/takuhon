@@ -24,16 +24,37 @@ name: Dependabot auto-merge
 # turned on for the head commit this run was started for, so a stale run cannot
 # turn it on for a head that a newer run has already turned it off for.
 #
-# pull_request_target is needed because runs that Dependabot triggers on
-# pull_request only get a read-only token. This workflow never checks out or
-# runs code from the pull request: it reads the pull request's metadata and
+# The workflow runs on pull_request. A run that Dependabot triggers starts with
+# a read-only token, and the job-level permissions below raise it to what the
+# job needs, as GitHub documents for Dependabot. A pull request from a fork
+# keeps a read-only token whatever the workflow asks for. pull_request_target
+# is not used: GitHub blocks it on public repositories by default unless an
+# Actions policy allows it, and this workflow does not need it.
+#
+# On pull_request, the workflow file and the actions it pins are read from the
+# pull request's merge commit, not from main. The job therefore only runs on
+# npm update branches: Dependabot's own commits there change package manifests
+# and the lockfile, never a workflow, so for them the decision runs main's copy
+# of this file. A commit that someone with write access pushes onto such a
+# branch can change this file, and the run for it then uses their copy, so the
+# rule above that such a pull request stays manual holds only while this file
+# is unchanged. It grants nothing new: anyone who can push there can already
+# merge. GitHub Actions updates, which can bump the actions pinned here, never
+# qualify; the job is skipped for them before any step runs, so this workflow
+# neither turns auto-merge on nor off for them. This workflow never checks out
+# or runs code from the pull request: it reads the pull request's metadata and
 # calls the GitHub API, nothing else.
+#
+# pull_request does not run while a pull request has a merge conflict, so no
+# run turns auto-merge off for a push that leaves one; the run for the push
+# that resolves it decides. CI does not run on a conflicted head either, so
+# the required checks cannot pass and nothing is merged in the meantime.
 #
 # A merge made through this token does not start new workflow runs, so CI and
 # the security scan do not run again on main for it. Both ran on the pull
 # request, and the security scan also sweeps main every week.
 
-on: pull_request_target
+on: pull_request
 
 permissions: {}
 
@@ -44,7 +65,10 @@ concurrency:
 jobs:
   auto-merge:
     name: Dependabot auto-merge (development minor/patch)
-    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.repository == 'takuhon-dev/takuhon'
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      startsWith(github.event.pull_request.head.ref, 'dependabot/npm_and_yarn/') &&
+      github.repository == 'takuhon-dev/takuhon'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
