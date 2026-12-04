@@ -33,13 +33,22 @@ name: Dependabot auto-merge
 #
 # On pull_request, the workflow file and the actions it pins are read from the
 # pull request's merge commit, not from main. The job therefore only runs on
-# npm update branches: Dependabot's npm pull requests change package manifests
-# and the lockfile, never a workflow, so the decision always runs main's copy of
-# this file. GitHub Actions updates, which can bump the actions pinned here,
-# never qualify; the job is skipped for them before any step runs, so this
-# workflow neither turns auto-merge on nor off for them. This workflow never
-# checks out or runs code from the pull request: it reads the pull request's
-# metadata and calls the GitHub API, nothing else.
+# npm update branches: Dependabot's own commits there change package manifests
+# and the lockfile, never a workflow, so for them the decision runs main's copy
+# of this file. A commit that someone with write access pushes onto such a
+# branch can change this file, and the run for it then uses their copy, so the
+# rule above that such a pull request stays manual holds only while this file
+# is unchanged. It grants nothing new: anyone who can push there can already
+# merge. GitHub Actions updates, which can bump the actions pinned here, never
+# qualify; the job is skipped for them before any step runs, so this workflow
+# neither turns auto-merge on nor off for them. This workflow never checks out
+# or runs code from the pull request: it reads the pull request's metadata and
+# calls the GitHub API, nothing else.
+#
+# pull_request does not run while a pull request has a merge conflict, so no
+# run turns auto-merge off for a push that leaves one; the run for the push
+# that resolves it decides. CI does not run on a conflicted head either, so
+# the required checks cannot pass and nothing is merged in the meantime.
 #
 # A merge made through this token does not start new workflow runs, so CI and
 # the security scan do not run again on main for it. Both ran on the pull
