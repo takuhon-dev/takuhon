@@ -4,6 +4,20 @@ All notable changes to the `@takuhon/*` packages, the bare-name `takuhon` redire
 
 This is a monorepo. Eleven publishable artifacts release in lockstep at the same version: the nine scoped npm packages (`@takuhon/core`, `@takuhon/api`, `@takuhon/ui`, `@takuhon/activity`, `@takuhon/mcp`, `@takuhon/cli`, `@takuhon/contact`, `@takuhon/cloudflare`, `@takuhon/vercel`), the bare-name `takuhon` redirect, and the `create-takuhon` initializer. The PyPI placeholder follows an independent version trail and is documented in its own section below. Per-package change descriptions live under the version heading below.
 
+## [1.4.8] - 2026-12-04
+
+Patch release. The HTML renderers no longer let a `javascript:` URL through when a tab, a line break, or a control character hides its scheme. No schema, stored-document, `RenderInput`, or label-key change: the schema stays at 1.4.0 and the `@takuhon/*` scaffold caret range is unchanged (`^1.4.0` already admits 1.4.8). Turnkey deployments pick this up on their next `@takuhon/*` bump and redeploy.
+
+### Fixed — `@takuhon/api` (HTML renderers)
+
+- **URL schemes are checked after removing the characters a browser drops.** `safeUrl` allows `http:`, `https:`, `mailto:`, and relative URLs in the `href` and image `src` values taken from the profile document, on the profile page (`renderProfileHtml`) and the print CV (`takuhon build --cv`). It read the scheme from the trimmed raw string, so `java<TAB>script:alert(1)`, `java<LF>script:alert(1)`, or `\x01javascript:alert(1)` did not match the scheme pattern, was treated as a relative URL, and was written out unchanged. Browsers remove ASCII tabs and line breaks anywhere in a URL, and control characters and spaces at either end, so those links ran as `javascript:`. `safeUrl` now strips those characters first (plus any other whitespace `trim()` removes at either end), checks the scheme of the result, and writes out that same stripped value. A link with a stray line break therefore keeps working. Schema validation already rejects these values; the renderers are meant to hold up on unvalidated input as well.
+
+The React `@takuhon/ui` components are unchanged. The WordPress plugin bundles this renderer and picks the change up at its next release.
+
+### Lockstep version bump
+
+- All eleven publishable artifacts bump 1.4.7 → 1.4.8.
+
 ## [1.4.7] - 2026-12-03
 
 Patch release. On the standard HTML profile page, every link that leaves the site now opens in a new tab and is marked the same way. No schema, stored-document, `RenderInput`, or label-key change: the schema stays at 1.4.0 and the `@takuhon/*` scaffold caret range is unchanged (`^1.4.0` already admits 1.4.7). Turnkey deployments pick this up on their next `@takuhon/*` bump and redeploy.
