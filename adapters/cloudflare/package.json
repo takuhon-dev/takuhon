@@ -1,6 +1,6 @@
 {
   "name": "@takuhon/cloudflare",
-  "version": "1.4.6",
+  "version": "1.4.8",
   "description": "Cloudflare Workers adapter for takuhon — public API, Workers Assets, KV, R2 integrations",
   "license": "Apache-2.0",
   "author": "Takuhon contributors",
@@ -60,6 +60,6 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260518.1",
-    "wrangler": "^4.161.0"
+    "wrangler": "^4.173.1"
   }
 }
