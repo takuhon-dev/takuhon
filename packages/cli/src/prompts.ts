@@ -55,7 +55,8 @@ export async function promptLicense(): Promise<PromptLicenseResult | PromptCance
     message: 'Enter the SPDX identifier:',
     placeholder: 'e.g. MIT, Apache-2.0, CC-BY-SA-4.0',
     validate(value): string | undefined {
-      if (!isValidSpdxInput(value)) {
+      // clack passes `undefined` while the field is still empty.
+      if (!isValidSpdxInput(value ?? '')) {
         return 'Must be a non-empty SPDX-like expression (alphanumerics, ., -, +, parentheses, spaces).';
       }
       return undefined;
