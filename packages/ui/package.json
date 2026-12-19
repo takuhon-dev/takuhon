@@ -1,6 +1,6 @@
 {
   "name": "@takuhon/ui",
-  "version": "1.4.6",
+  "version": "1.4.8",
   "description": "React mobile-first profile UI and minimal admin editor components for takuhon",
   "license": "Apache-2.0",
   "author": "Takuhon contributors",
@@ -63,7 +63,7 @@
     "@testing-library/react": "^16.3.2",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
-    "axe-core": "^4.11.4",
+    "axe-core": "^4.14.1",
     "happy-dom": "^21.0.4",
     "react": "^19.2.6",
     "react-dom": "^19.2.6"
