@@ -120,6 +120,8 @@ describe('AdminEditor', () => {
     expect(onExport.mock.calls[0]![0].schemaVersion).toBe('1.4.0');
   });
 
+  // Rendering the full editor can take over 5 s on a busy Node 22 CI runner,
+  // so this test gets more room than the default timeout.
   it('loads an imported document into the editor', async () => {
     const imported: Takuhon = {
       ...sample(),
@@ -140,7 +142,7 @@ describe('AdminEditor', () => {
     expect(
       screen.getByText('Imported. Review the fields, then save to apply.'),
     ).toBeInTheDocument();
-  });
+  }, 15_000);
 
   it('rejects an invalid imported document and keeps the current draft', async () => {
     const onImport = vi.fn<() => Promise<unknown>>().mockResolvedValue({ not: 'a takuhon' });
