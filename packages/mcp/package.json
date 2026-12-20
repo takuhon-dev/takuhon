@@ -48,7 +48,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@cfworker/json-schema": "^4.1.1",
+    "@cfworker/json-schema": "^4.1.8",
     "@modelcontextprotocol/sdk": "^1.32.0",
     "@takuhon/core": "workspace:*",
     "zod": "^4.6.6"
