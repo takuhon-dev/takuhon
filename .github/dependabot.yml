@@ -6,16 +6,18 @@ updates:
       interval: 'weekly'
     open-pull-requests-limit: 10
     # Minor and patch bumps of development dependencies go to
-    # development-minor-patch, and the Dependabot auto-merge workflow merges a
-    # pull request once every dependency in it is such a bump.
-    # The tool groups take major bumps only, so a tool's major release does not
-    # share a pull request with minor or patch bumps and hold them back.
-    # Dependabot's update logs show it placing a dependency in the most specific
-    # group whose patterns match, not the first one, and GitHub's documentation
-    # does not say where a bump goes when a group's patterns match but its
-    # update-types do not. Either way, a development minor or patch bump of a
-    # tool ends up in development-minor-patch or in a pull request of its own,
-    # and both qualify for auto-merge.
+    # development-minor-patch. The tool groups take major bumps only, so a
+    # tool's major release gets a grouped pull request of its own and does not
+    # share one with minor or patch bumps.
+    # When a dependency matches the patterns of more than one group, Dependabot
+    # places it in the most specific one, but it does not weigh groups whose
+    # update-types do not overlap against each other. A tool's minor or patch
+    # bump therefore still goes to development-minor-patch, and its major bump
+    # to the tool group.
+    # The auto-merge workflow does not look at the group. It turns auto-merge on
+    # only when every commit on the pull request is Dependabot's own and every
+    # updated dependency is a direct development dependency with a minor or
+    # patch bump, and the merge then waits for the required checks.
     # Production dependencies are not grouped and still get one pull request each.
     groups:
       development-minor-patch:
