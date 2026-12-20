@@ -5,10 +5,17 @@ updates:
     schedule:
       interval: 'weekly'
     open-pull-requests-limit: 10
-    # A dependency joins the first group it matches, so this group comes first:
-    # every minor or patch bump of a development dependency lands in one pull
-    # request. The tool groups below pick up what is left, which today means
-    # major bumps.
+    # Minor and patch bumps of development dependencies go to
+    # development-minor-patch, and the Dependabot auto-merge workflow merges a
+    # pull request once every dependency in it is such a bump.
+    # The tool groups take major bumps only, so a tool's major release does not
+    # share a pull request with minor or patch bumps and hold them back.
+    # Dependabot's update logs show it placing a dependency in the most specific
+    # group whose patterns match, not the first one, and GitHub's documentation
+    # does not say where a bump goes when a group's patterns match but its
+    # update-types do not. Either way, a development minor or patch bump of a
+    # tool ends up in development-minor-patch or in a pull request of its own,
+    # and both qualify for auto-merge.
     # Production dependencies are not grouped and still get one pull request each.
     groups:
       development-minor-patch:
@@ -19,17 +26,23 @@ updates:
         patterns:
           - '*'
       eslint:
+        update-types:
+          - 'major'
         patterns:
           - 'eslint'
           - 'eslint-*'
           - '@eslint/*'
           - 'typescript-eslint'
       typescript:
+        update-types:
+          - 'major'
         patterns:
           - 'typescript'
           - 'tsup'
           - '@types/*'
       vitest:
+        update-types:
+          - 'major'
         patterns:
           - 'vitest'
           - '@vitest/*'
