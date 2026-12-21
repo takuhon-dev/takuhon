@@ -84,8 +84,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/mcp
       hono:
-        specifier: ^4.12.25
-        version: 4.13.16
+        specifier: ^4.12.25 || ^5.0.0
+        version: 5.0.3
     devDependencies:
       '@cloudflare/workers-types':
         specifier: ^5.20261216.1
@@ -108,9 +108,10 @@ importers:
       '@takuhon/core':
         specifier: workspace:*
         version: link:../../packages/core
+    devDependencies:
       hono:
-        specifier: ^4.12.25
-        version: 4.13.16
+        specifier: ^5.0.3
+        version: 5.0.3
 
   adapters/wordpress:
     dependencies:
@@ -192,9 +193,10 @@ importers:
       '@takuhon/core':
         specifier: workspace:*
         version: link:../core
+    devDependencies:
       hono:
-        specifier: ^4.12.25
-        version: 4.13.16
+        specifier: ^5.0.3
+        version: 5.0.3
 
   packages/cli:
     dependencies:
@@ -203,7 +205,7 @@ importers:
         version: 1.9.0
       '@hono/node-server':
         specifier: ^2.1.13
-        version: 2.1.13(hono@4.13.16)
+        version: 2.1.13(hono@5.0.3)
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.0
         version: 1.32.2(@cfworker/json-schema@4.1.8)(zod@4.6.7)
@@ -220,8 +222,8 @@ importers:
         specifier: workspace:*
         version: link:../mcp
       hono:
-        specifier: ^4.12.25
-        version: 4.13.16
+        specifier: ^4.12.25 || ^5.0.0
+        version: 5.0.3
     devDependencies:
       '@takuhon/admin':
         specifier: workspace:*
@@ -2376,6 +2378,10 @@ packages:
     resolution: {integrity: sha512-AOLOEhvrV+iH92xXCnFr/5+3KjPKcI3xP63XJtX5spAnkznPdHijlIsUTpi7/9EhWqrTCekw5c5zh1K+YsVw7A==}
     engines: {node: '>=16.9.0'}
 
+  hono@5.0.3:
+    resolution: {integrity: sha512-2xMH6gh8+aX9cAOtx+IflNZIwEHP5tvs7ENACWW07kyAIAdSqKl3XkfcTvZLfIgmAuPvhOSVcCW6toMOMpHANw==}
+    engines: {node: '>=22.12.0'}
+
   hookified@1.15.1:
     resolution: {integrity: sha512-MvG/clsADq1GPM2KGo2nyfaWVyn9naPiXrqIe4jYjXNZQt238kWyOGrsyc/DmRAQ+Re6yeo6yX/yoNCG5KAEVg==}
 
@@ -3910,9 +3916,9 @@ snapshots:
       '@eslint/core': 1.2.1
       levn: 0.4.1
 
-  '@hono/node-server@2.1.13(hono@4.13.16)':
+  '@hono/node-server@2.1.13(hono@5.0.3)':
     dependencies:
-      hono: 4.13.16
+      hono: 5.0.3
 
   '@hono/node-server@2.1.6(hono@4.13.16)':
     dependencies:
@@ -5508,6 +5514,8 @@ snapshots:
       hermes-estree: 0.25.1
 
   hono@4.13.16: {}
+
+  hono@5.0.3: {}
 
   hookified@1.15.1: {}
 

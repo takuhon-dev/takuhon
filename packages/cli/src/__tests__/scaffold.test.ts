@@ -293,6 +293,7 @@ describe('writeProject() — Phase 3.5 MVP scaffold', () => {
       dependencies?: Record<string, string>;
       devDependencies?: Record<string, string>;
       scripts?: Record<string, string>;
+      engines?: Record<string, string>;
     };
 
     expect(pkg.name).toBe('my-profile');
@@ -301,8 +302,10 @@ describe('writeProject() — Phase 3.5 MVP scaffold', () => {
       '@takuhon/api': expect.any(String),
       '@takuhon/cloudflare': expect.any(String),
       '@takuhon/core': expect.any(String),
-      hono: expect.any(String),
+      hono: '^5.0.0',
     });
+    // Hono 5 needs Node.js 22.12 or later.
+    expect(pkg.engines).toEqual({ node: '>=22.12.0' });
     expect(pkg.devDependencies).toMatchObject({ wrangler: expect.any(String) });
     expect(pkg.scripts).toMatchObject({ dev: 'wrangler dev', deploy: 'wrangler deploy' });
   });

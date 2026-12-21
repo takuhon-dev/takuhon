@@ -11,7 +11,8 @@
  * projects that extend the Worker with their own Hono routes; the generated
  * `src/index.ts` reaches Takuhon's handlers through `@takuhon/cloudflare`
  * rather than importing `hono` directly. `wrangler` is a devDependency since
- * it's the deploy / dev-server tool.
+ * it's the deploy / dev-server tool. `engines` asks for Node.js 22.12 or later,
+ * which Hono 5 requires.
  */
 
 import { TAKUHON_DEP_RANGE } from './deps.js';
@@ -36,13 +37,13 @@ export function buildPackageJson(opts: PackageJsonOptions): Record<string, unkno
       '@takuhon/api': TAKUHON_DEP_RANGE,
       '@takuhon/cloudflare': TAKUHON_DEP_RANGE,
       '@takuhon/core': TAKUHON_DEP_RANGE,
-      hono: '^4.0.0',
+      hono: '^5.0.0',
     },
     devDependencies: {
       wrangler: '^4.0.0',
     },
     engines: {
-      node: '>=22.0.0',
+      node: '>=22.12.0',
     },
   };
 }

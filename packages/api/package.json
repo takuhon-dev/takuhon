@@ -48,7 +48,12 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@takuhon/core": "workspace:*",
-    "hono": "^4.12.25"
+    "@takuhon/core": "workspace:*"
+  },
+  "peerDependencies": {
+    "hono": "^4.12.25 || ^5.0.0"
+  },
+  "devDependencies": {
+    "hono": "^5.0.3"
   }
 }

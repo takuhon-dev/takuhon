@@ -60,18 +60,22 @@ describe('writeProject({ platform: "vercel" })', () => {
       dependencies: Record<string, string>;
       devDependencies?: Record<string, string>;
       scripts?: Record<string, string>;
+      engines?: Record<string, string>;
     };
 
     expect(pkg.name).toBe('my-profile');
     expect(pkg.dependencies).toMatchObject({
+      '@hono/vercel': expect.any(String),
       '@takuhon/vercel': expect.any(String),
-      hono: expect.any(String),
+      hono: '^5.0.0',
       next: expect.any(String),
       react: expect.any(String),
       'react-dom': expect.any(String),
     });
     expect(pkg.dependencies['@takuhon/cloudflare']).toBeUndefined();
     expect(pkg.scripts).toMatchObject({ dev: 'next dev', build: 'next build' });
+    // Hono 5 needs Node.js 22.12 or later.
+    expect(pkg.engines).toEqual({ node: '>=22.12.0' });
   });
 
   it('pins @takuhon/vercel to the published minor (lockstep guard)', async () => {
@@ -89,7 +93,9 @@ describe('writeProject({ platform: "vercel" })', () => {
   it('generates a catch-all route handler mounting the Vercel app', async () => {
     await write();
     const route = await readFile(join(targetDir, 'app/[[...route]]/route.ts'), 'utf8');
-    expect(route).toContain("import { handle } from 'hono/vercel'");
+    // `hono/vercel` is gone in Hono 5; `@hono/vercel` works with Hono 4.13.9+ and 5.
+    expect(route).toContain("import { handle } from '@hono/vercel'");
+    expect(route).not.toContain("'hono/vercel'");
     expect(route).toContain('createTakuhonVercelApp');
     expect(route).toContain('BundledTakuhonStorage');
     expect(route).toContain("import takuhonJson from '../../takuhon.json'");

@@ -29,8 +29,34 @@ answers `404` and the discovery document omits `mcp`.
 ## Install
 
 ```bash
-npm install @takuhon/vercel
+npm install @takuhon/vercel hono @hono/vercel
 ```
+
+`hono` is a peer dependency: Hono 4.12.25 or later and Hono 5 both work, and
+`@takuhon/vercel` builds its app with your copy. List `hono` in your own
+`package.json` (the command above does), and install it yourself if your package
+manager does not install peer dependencies (npm with `--legacy-peer-deps`, pnpm
+with `auto-install-peers=false`). Hono 5 needs Node.js 22.12 or later.
+
+Which `handle` to import depends on the Hono version:
+
+| Hono                  | `handle` from                   |
+| --------------------- | ------------------------------- |
+| 4.12.25 to 4.13.8     | `hono/vercel`                   |
+| 4.13.9 or a later 4.x | `hono/vercel` or `@hono/vercel` |
+| 5.x                   | `@hono/vercel`                  |
+
+### Upgrading from 1.4
+
+Up to 1.4, `@takuhon/vercel` installed Hono 4 as its own dependency, and the
+quick start imported `handle` from `hono/vercel`. From 1.5, `hono` is a peer
+dependency. If your `package.json` does not list `hono` and your route imports
+`hono/vercel`, a fresh install can pick Hono 5, which has no `hono/vercel`. Do
+one of these:
+
+- Keep Hono 4: run `npm install hono@^4.12.25` and keep `hono/vercel`.
+- Move to Hono 5: run `npm install hono@^5 @hono/vercel` and import `handle`
+  from `@hono/vercel` (Node.js 22.12 or later).
 
 ## Quick start (Next.js App Router)
 
@@ -39,7 +65,7 @@ Add a catch-all route that mounts the app, and bundle your `takuhon.json`:
 ```ts
 // app/[[...route]]/route.ts
 import { createTakuhonVercelApp, BundledTakuhonStorage } from '@takuhon/vercel';
-import { handle } from 'hono/vercel';
+import { handle } from '@hono/vercel';
 import profile from '../../takuhon.json';
 
 const app = createTakuhonVercelApp({ storage: new BundledTakuhonStorage(profile) });
@@ -67,7 +93,7 @@ The canonical `takuhon.json` can come from two places:
 
 ```ts
 import { createTakuhonVercelApp, UrlTakuhonStorage } from '@takuhon/vercel';
-import { handle } from 'hono/vercel';
+import { handle } from '@hono/vercel';
 
 const app = createTakuhonVercelApp({
   storage: new UrlTakuhonStorage(process.env.TAKUHON_DATA_URL!),
@@ -79,7 +105,7 @@ export const GET = handle(app);
 ## API
 
 - `createTakuhonVercelApp({ storage, fallback? })` — returns a [Hono](https://hono.dev/)
-  app to mount with `hono/vercel`'s `handle`.
+  app to mount with `@hono/vercel`'s `handle`.
 - `BundledTakuhonStorage(profile)` — read-only storage over an in-memory profile.
 - `UrlTakuhonStorage(url, { fetch? })` — read-only storage fetched once from `url`.
 
