@@ -33,8 +33,30 @@ npm install @takuhon/vercel hono @hono/vercel
 ```
 
 `hono` is a peer dependency: Hono 4.12.25 or later and Hono 5 both work, and
-`@takuhon/vercel` builds its app with your copy. `@hono/vercel` provides
-`handle`; it needs Hono 4.13.9 or later. Hono 5 needs Node.js 22.12 or later.
+`@takuhon/vercel` builds its app with your copy. List `hono` in your own
+`package.json` (the command above does), and install it yourself if your package
+manager does not install peer dependencies (npm with `--legacy-peer-deps`, pnpm
+with `auto-install-peers=false`). Hono 5 needs Node.js 22.12 or later.
+
+Which `handle` to import depends on the Hono version:
+
+| Hono                  | `handle` from                   |
+| --------------------- | ------------------------------- |
+| 4.12.25 to 4.13.8     | `hono/vercel`                   |
+| 4.13.9 or a later 4.x | `hono/vercel` or `@hono/vercel` |
+| 5.x                   | `@hono/vercel`                  |
+
+### Upgrading from 1.4
+
+Up to 1.4, `@takuhon/vercel` installed Hono 4 as its own dependency, and the
+quick start imported `handle` from `hono/vercel`. From 1.5, `hono` is a peer
+dependency. If your `package.json` does not list `hono` and your route imports
+`hono/vercel`, a fresh install can pick Hono 5, which has no `hono/vercel`. Do
+one of these:
+
+- Keep Hono 4: run `npm install hono@^4.12.25` and keep `hono/vercel`.
+- Move to Hono 5: run `npm install hono@^5 @hono/vercel` and import `handle`
+  from `@hono/vercel` (Node.js 22.12 or later).
 
 ## Quick start (Next.js App Router)
 
