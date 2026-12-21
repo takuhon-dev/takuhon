@@ -3,7 +3,7 @@
  *
  * The Vercel scaffold is a minimal Next.js App Router project whose single
  * catch-all Route Handler mounts `@takuhon/vercel`'s `createTakuhonVercelApp`
- * via `hono/vercel`'s `handle`. It is read-only — no database, admin UI, or
+ * via `@hono/vercel`'s `handle`. It is read-only — no database, admin UI, or
  * auth, unlike the Cloudflare scaffold: the profile is the bundled
  * `takuhon.json`, edited in Git and redeployed. The Cloudflare-only files
  * (`wrangler.toml`, the Worker entry, the admin bundle) are intentionally
@@ -43,8 +43,9 @@ export function buildVercelPackageJson(opts: VercelPackageJsonOptions): Record<s
       start: 'next start',
     },
     dependencies: {
+      '@hono/vercel': '^1.0.1',
       '@takuhon/vercel': TAKUHON_DEP_RANGE,
-      hono: '^4.0.0',
+      hono: '^5.0.0',
       next: '^15.0.0',
       react: '^19.0.0',
       'react-dom': '^19.0.0',
@@ -54,7 +55,7 @@ export function buildVercelPackageJson(opts: VercelPackageJsonOptions): Record<s
       typescript: '^5.7.0',
     },
     engines: {
-      node: '>=22.0.0',
+      node: '>=22.12.0',
     },
   };
 }
@@ -71,7 +72,7 @@ export function renderVercelPackageJson(opts: VercelPackageJsonOptions): string 
  */
 export function renderVercelRouteTs(): string {
   return `import { BundledTakuhonStorage, createTakuhonVercelApp } from '@takuhon/vercel';
-import { handle } from 'hono/vercel';
+import { handle } from '@hono/vercel';
 
 // The project's own profile, bundled into the deployment. Edit takuhon.json and
 // redeploy (push to your Vercel-connected Git repo, or run \`vercel\`) to publish

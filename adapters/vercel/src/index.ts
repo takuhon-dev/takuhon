@@ -54,12 +54,12 @@ export interface CreateTakuhonVercelAppOptions {
 /**
  * Build the Hono app for a read-only Vercel deployment.
  *
- * Mount it with `hono/vercel`'s `handle` in an App Router catch-all route:
+ * Mount it with `@hono/vercel`'s `handle` in an App Router catch-all route:
  *
  * ```ts
  * // app/[[...route]]/route.ts
  * import { createTakuhonVercelApp, BundledTakuhonStorage } from '@takuhon/vercel';
- * import { handle } from 'hono/vercel';
+ * import { handle } from '@hono/vercel';
  * import profile from '../../takuhon.json';
  *
  * const app = createTakuhonVercelApp({ storage: new BundledTakuhonStorage(profile) });

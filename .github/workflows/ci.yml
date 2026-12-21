@@ -61,6 +61,55 @@ jobs:
       - name: Test
         run: pnpm test
 
+  # @takuhon/api and @takuhon/vercel take Hono `^4.12.25 || ^5.0.0` as a peer
+  # dependency, and @takuhon/cloudflare and @takuhon/cli take the same range as
+  # a dependency. The lockfile installs Hono 5, so this job installs the lowest
+  # supported Hono 4 in its place and builds, typechecks and tests again.
+  hono-4:
+    name: Hono 4.12.25 - build, typecheck, test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: 'pnpm'
+
+      - name: Install dependencies with Hono 4.12.25
+        run: |
+          printf '\noverrides:\n  hono: 4.12.25\n' >> pnpm-workspace.yaml
+          pnpm install --no-frozen-lockfile
+
+      - name: Hono 4.12.25 is the only Hono installed
+        run: |
+          set -euo pipefail
+          for dir in packages/api adapters/vercel adapters/cloudflare packages/cli; do
+            version=$(node -p "JSON.parse(require('fs').readFileSync('$dir/node_modules/hono/package.json', 'utf8')).version")
+            echo "$dir: hono $version"
+            [ "$version" = "4.12.25" ]
+          done
+          if grep -E '^  hono@' pnpm-lock.yaml | grep -v '^  hono@4\.12\.25:'; then
+            echo "another Hono version is still in the lockfile" >&2
+            exit 1
+          fi
+
+      - name: Build
+        run: pnpm build
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Test
+        run: pnpm test
+
   license-check:
     name: License compliance
     runs-on: ubuntu-latest
