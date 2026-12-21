@@ -4,6 +4,47 @@ All notable changes to the `@takuhon/*` packages, the bare-name `takuhon` redire
 
 This is a monorepo. Eleven publishable artifacts release in lockstep at the same version: the nine scoped npm packages (`@takuhon/core`, `@takuhon/api`, `@takuhon/ui`, `@takuhon/activity`, `@takuhon/mcp`, `@takuhon/cli`, `@takuhon/contact`, `@takuhon/cloudflare`, `@takuhon/vercel`), the bare-name `takuhon` redirect, and the `create-takuhon` initializer. The PyPI placeholder follows an independent version trail and is documented in its own section below. Per-package change descriptions live under the version heading below.
 
+## [1.5.0] - 2026-12-21
+
+Minor release. The packages work with Hono 5 as well as Hono 4, and new scaffolds start on Hono 5. No schema, stored-document, HTTP route, or rendered-output change: the schema stays at 1.4.0. The `@takuhon/*` scaffold caret range advances to `^1.5.0`. Most projects need no change; the "Upgrading" section below lists the setups that do.
+
+### Changed — `@takuhon/api` and `@takuhon/vercel` (`hono` is a peer dependency)
+
+- **`hono` moves from `dependencies` (`^4.12.25`) to `peerDependencies` (`^4.12.25 || ^5.0.0`).** `createPublicApp`, `createAdminApiApp`, `createAdminUiApp` (`@takuhon/api`) and `createTakuhonVercelApp` (`@takuhon/vercel`) return a `Hono` app, and `problemResponse` takes a `Context`. A Hono 4 app and a Hono 5 app are not assignable to each other, so these packages now build their apps with the project's own copy of Hono instead of bringing their own.
+
+### Changed — `@takuhon/cloudflare` and `@takuhon/cli`
+
+- **The `hono` dependency widens to `^4.12.25 || ^5.0.0`.** Their public API carries no Hono type, so `hono` stays a regular dependency.
+
+### Changed — scaffolds (`takuhon init`, `npm create takuhon`)
+
+- **The Vercel scaffold imports `handle` from `@hono/vercel`.** Hono 5 removes `hono/vercel`. `@hono/vercel` (`^1.0.1`) works with Hono 4.13.9 or later and with Hono 5.
+- **Both scaffolds ask for `hono ^5.0.0` and Node.js 22.12 or later**, which Hono 5 requires.
+- The pinned `@takuhon/*` caret range (`TAKUHON_DEP_RANGE`) advances to `^1.5.0`.
+
+### Upgrading
+
+- **Projects that list `hono` themselves keep working with the Hono they have.** Both scaffolds have always listed it, so a project scaffolded on 1.4 or earlier needs no change. To move such a Vercel project to Hono 5, install `hono@^5` and `@hono/vercel`, and import `handle` from `@hono/vercel`.
+- **A Vercel project set up from the 1.4 README quick start** installed only `@takuhon/vercel` and imported `handle` from `hono/vercel`, which worked through the Hono 4 that `@takuhon/vercel` brought along. A fresh install can now meet the peer with Hono 5, which has no `hono/vercel`. Add `hono@^4.12.25`, or move to Hono 5 and `@hono/vercel`.
+- **Code that calls Hono 4 APIs removed in Hono 5, such as `app.mount()`, on the apps these packages return** keeps `hono` at `^4.12.25` in its own `package.json`.
+- **Package managers that do not install peer dependencies** (npm with `--legacy-peer-deps`, pnpm with `auto-install-peers=false`) need `hono` installed by the project. `@takuhon/api` imports `hono` even when only `generateSite` or the other renderers are used.
+- **A project that pins `hono` below 4.12.25** raises it to 4.12.25 or later. npm stops on the peer range otherwise.
+- **Node.js below 22.12.** npm picks a Hono 4 release on such a Node.js. pnpm can pick Hono 5, which declares `node >=22.12.0`, and with `engine-strict` the install then fails. Keep Hono 4 there with a pnpm override (`hono: ^4.12.25`). This also covers `@takuhon/cloudflare` and `@takuhon/cli`, which install their own `hono`.
+- **TypeScript with `moduleResolution: "node"` (node10)** cannot resolve Hono 5's subpath types, so the `hono/utils/http-status` type that `problemResponse` uses is lost. Hono 5 needs `bundler`, `node16` or `nodenext`.
+
+### Security — dependencies
+
+- **`@hono/node-server` `^2.0.0` → `^2.1.13` in `@takuhon/cli`.** It serves `takuhon admin` locally. The range now starts at 2.1.13, the release that fixes seven security advisories; `^2.0.0` already allowed it.
+
+### Changed — dependencies
+
+- **`@clack/prompts` `^0.11.0` → `^1.9.0` in `@takuhon/cli`.** It draws the interactive prompts of `takuhon init` and `npm create takuhon`. In the SPDX license prompt, plain Enter on an empty field and valid input behave as before. Tab on an empty field used to insert the example text, which then failed validation; it now inserts nothing, and Enter reports the field as empty.
+- **`@cfworker/json-schema` `^4.1.1` → `^4.1.8` in `@takuhon/mcp`.** The MCP SDK validates with it. 4.1.7 and 4.1.8 resolve embedded-schema anchors against their own `$id` and require `//` before the authority in the `uri` and `uri-reference` formats.
+
+### Lockstep version bump
+
+- All eleven publishable artifacts bump 1.4.8 → 1.5.0.
+
 ## [1.4.8] - 2026-12-04
 
 Patch release. The HTML renderers no longer let a `javascript:` URL through when a tab, a line break, or a control character hides its scheme. No schema, stored-document, `RenderInput`, or label-key change: the schema stays at 1.4.0 and the `@takuhon/*` scaffold caret range is unchanged (`^1.4.0` already admits 1.4.8). Turnkey deployments pick this up on their next `@takuhon/*` bump and redeploy.
