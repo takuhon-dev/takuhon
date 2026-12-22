@@ -4,6 +4,29 @@ All notable changes to the `@takuhon/*` packages, the bare-name `takuhon` redire
 
 This is a monorepo. Eleven publishable artifacts release in lockstep at the same version: the nine scoped npm packages (`@takuhon/core`, `@takuhon/api`, `@takuhon/ui`, `@takuhon/activity`, `@takuhon/mcp`, `@takuhon/cli`, `@takuhon/contact`, `@takuhon/cloudflare`, `@takuhon/vercel`), the bare-name `takuhon` redirect, and the `create-takuhon` initializer. The PyPI placeholder follows an independent version trail and is documented in its own section below. Per-package change descriptions live under the version heading below.
 
+## [1.5.1] - 2026-12-22
+
+Patch release. A new Vercel project now builds in CI, and the type declarations of `@takuhon/core` pass a strict library check. No schema, stored-document, HTTP route, rendered-output, or exported-name change: the schema stays at 1.4.0 and the `@takuhon/*` scaffold caret range is unchanged (`^1.5.0` already admits 1.5.1).
+
+### Fixed — Vercel scaffold (`create-takuhon --platform vercel`)
+
+- **The scaffold lists `@types/react` (`^19.0.0`) in its `devDependencies`.** `next build` needs it in a TypeScript project. On a local build Next.js installs a missing copy and goes on, but with the `CI` environment variable set it stops with an error. A project pushed as scaffolded therefore failed to build in CI environments.
+
+**Existing Vercel projects** scaffolded with 0.20.0 to 1.5.0 do not get this from a `@takuhon/*` update. If `@types/react` is not in the project's `package.json`, add it with `npm install --save-dev @types/react@^19`. A project whose first build was a local one already has it, because Next.js writes it there.
+
+### Fixed — `@takuhon/core` (type declarations)
+
+- **The published declarations no longer carry the inlined JSON Schema as plain JavaScript.** TypeScript reported 11 errors in them (TS1039 and TS1046) in projects that set `skipLibCheck` to `false`. The exported `schema` value and the `Schema` type are the same as before.
+
+### Changed — dependencies
+
+- **`@modelcontextprotocol/sdk` `^1.32.0` → `^1.32.3` in `@takuhon/mcp`, `@takuhon/cli` and `@takuhon/cloudflare`.** Protocol validation errors are shorter and may not list every invalid item. The other upgrade notes of 1.32.3 concern the SDK's Express helpers and event stores, which these packages do not use.
+- **`@cfworker/json-schema` `^4.1.8` → `^4.1.9` in `@takuhon/mcp`.** It corrects `unevaluatedProperties` and `unevaluatedItems` next to a sibling `$ref`, and rejects `"` in `uri-reference` and a leading zero in the IPv4 part of an IPv6 address.
+
+### Lockstep version bump
+
+- All eleven publishable artifacts bump 1.5.0 → 1.5.1.
+
 ## [1.5.0] - 2026-12-21
 
 Minor release. The packages work with Hono 5 as well as Hono 4, and new scaffolds start on Hono 5. No schema, stored-document, HTTP route, or rendered-output change: the schema stays at 1.4.0. The `@takuhon/*` scaffold caret range advances to `^1.5.0`. Most projects need no change; the "Upgrading" section below lists the setups that do.
