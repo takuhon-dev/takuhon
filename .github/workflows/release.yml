@@ -455,7 +455,7 @@ jobs:
           ls -la "$GITHUB_WORKSPACE/artifacts/"
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@f713795cb21599bc4e5c4b58cbad1da852d7eeb9 # v3
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
 
       - name: Sign each tarball with cosign sign-blob (Sigstore keyless)
         # Sigstore keyless signing exchanges this job's OIDC token for a
