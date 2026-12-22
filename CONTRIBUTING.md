@@ -36,6 +36,8 @@ pnpm build
 
 Or run them individually as you iterate. `pnpm format` auto-fixes formatting; `pnpm lint:fix` auto-fixes lint issues.
 
+When a change affects what a package publishes (its exports, declarations, dependency ranges or the scaffolds), also run `node scripts/check-consumers.mjs` after the build. It installs the packed packages in throwaway projects and needs network access.
+
 ## Repository layout
 
 ```text

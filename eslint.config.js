@@ -24,6 +24,7 @@ export default tseslint.config(
       '**/*.config.{js,ts,mjs,cjs}',
       '**/generated/**',
       '**/admin-bundle/**',
+      'scripts/**',
       'packages/core/scripts/**',
       'packages/cli/scripts/**',
       'packages/contact/scripts/**',
