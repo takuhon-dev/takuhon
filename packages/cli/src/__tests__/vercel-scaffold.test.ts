@@ -72,6 +72,12 @@ describe('writeProject({ platform: "vercel" })', () => {
       react: expect.any(String),
       'react-dom': expect.any(String),
     });
+    // `next build` needs all three, and installs none of them when CI is set.
+    expect(pkg.devDependencies).toMatchObject({
+      '@types/node': expect.any(String),
+      '@types/react': expect.any(String),
+      typescript: expect.any(String),
+    });
     expect(pkg.dependencies['@takuhon/cloudflare']).toBeUndefined();
     expect(pkg.scripts).toMatchObject({ dev: 'next dev', build: 'next build' });
     // Hono 5 needs Node.js 22.12 or later.

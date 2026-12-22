@@ -52,6 +52,8 @@ export function buildVercelPackageJson(opts: VercelPackageJsonOptions): Record<s
     },
     devDependencies: {
       '@types/node': '^22.0.0',
+      // Next.js adds this on a local build, but stops without it when CI is set.
+      '@types/react': '^19.0.0',
       typescript: '^5.7.0',
     },
     engines: {
