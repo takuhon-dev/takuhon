@@ -12,7 +12,7 @@ By participating, you agree to abide by our [Code of Conduct](CODE_OF_CONDUCT.md
 
 Prerequisites:
 
-- Node.js 22.12 or later (we test on 22 and 24; see [`.nvmrc`](.nvmrc) for the default)
+- Node.js 22.18 or later, or 24.11 or later (we test on 22 and 24; see [`.nvmrc`](.nvmrc) for the default)
 - pnpm 10.x (see [`package.json`](package.json) `packageManager` field)
 - A POSIX-like shell (macOS / Linux / WSL recommended)
 

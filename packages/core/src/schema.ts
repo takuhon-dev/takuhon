@@ -10,4 +10,6 @@
 import schemaJson from '../takuhon.schema.json' with { type: 'json' };
 
 export const schema = schemaJson;
-export type Schema = typeof schemaJson;
+// Derived from `schema`, not from the JSON import: the declaration bundler
+// inlines the import and renames its repeated keys (`items` to `items_1`).
+export type Schema = typeof schema;
