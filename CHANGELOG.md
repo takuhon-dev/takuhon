@@ -4,7 +4,7 @@ All notable changes to the `@takuhon/*` packages, the bare-name `takuhon` redire
 
 This is a monorepo. Eleven publishable artifacts release in lockstep at the same version: the nine scoped npm packages (`@takuhon/core`, `@takuhon/api`, `@takuhon/ui`, `@takuhon/activity`, `@takuhon/mcp`, `@takuhon/cli`, `@takuhon/contact`, `@takuhon/cloudflare`, `@takuhon/vercel`), the bare-name `takuhon` redirect, and the `create-takuhon` initializer. The PyPI placeholder follows an independent version trail and is documented in its own section below. Per-package change descriptions live under the version heading below.
 
-## [1.5.1] - 2026-12-22
+## [1.5.1] - 2026-12-23
 
 Patch release. A new Vercel project now builds in CI, and the type declarations of `@takuhon/core` pass a strict library check. No schema, stored-document, HTTP route, rendered-output, or exported-name change: the schema stays at 1.4.0 and the `@takuhon/*` scaffold caret range is unchanged (`^1.5.0` already admits 1.5.1).
 
@@ -16,7 +16,7 @@ Patch release. A new Vercel project now builds in CI, and the type declarations 
 
 ### Fixed — `@takuhon/core` (type declarations)
 
-- **The published declarations no longer carry the inlined JSON Schema as plain JavaScript.** TypeScript reported 11 errors in them (TS1039 and TS1046) in projects that set `skipLibCheck` to `false`. The exported `schema` value and the `Schema` type are the same as before.
+- **The published declarations no longer carry the inlined JSON Schema as plain JavaScript.** TypeScript reported 11 errors in them (TS1039 and TS1046) in projects that set `skipLibCheck` to `false`. The exported `schema` value is the same as before. The `Schema` type is now `typeof schema`, which makes a difference only in projects that set `exactOptionalPropertyTypes`: a variable of type `Schema` now accepts `schema`, but a `Schema` value is no longer assignable to the type TypeScript infers for an import of `@takuhon/core/schema.json`. Declare such a variable as `Schema` instead.
 
 ### Changed — dependencies
 

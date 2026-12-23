@@ -6,8 +6,9 @@
  * The workspace builds, typechecks and tests against symlinked packages, so a
  * broken declaration file, a file missing from a tarball or a dependency range
  * that does not resolve can pass every other check. This script packs the
- * publishable packages, installs the tarballs with npm in throwaway projects
- * outside the workspace, and typechecks, builds and requests pages there.
+ * publishable packages, serves the tarballs from a local registry, installs them
+ * with npm in throwaway projects outside the workspace, and typechecks, builds
+ * and requests pages there.
  *
  * Usage, after `pnpm build`:
  *
@@ -15,18 +16,32 @@
  *
  * Without a case name it runs every case in parallel. `--keep` leaves the
  * projects on disk. Everything except the takuhon packages comes from the npm
- * registry, at the versions a new project would get today.
+ * registry, at the version npm picks for the range, as in a new project. Some
+ * cases pin the lowest supported version instead.
  */
 
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:net';
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { existsSync } from 'node:fs';
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const REPO = dirname(dirname(fileURLToPath(import.meta.url)));
 const PROFILE = join(REPO, 'examples/minimal-profile/takuhon.json');
+const PROFILE_NAME = 'Sam Lee';
 
 /** The compilers a project may use. The scaffolds start at TypeScript 5.7. */
 const TYPESCRIPT = { ts5: '5.7.3', ts6: '^6.0.3', ts7: '^7.1.2' };
@@ -48,7 +63,7 @@ const CASES = {
 // Cases
 // ---------------------------------------------------------------------------
 
-/** Every entry point of every package loads in Node.js and typechecks. */
+/** Every executable runs, and every entry point loads in Node.js and typechecks. */
 async function checkExports(ctx) {
   const entries = [];
   for (const { name, manifest } of ctx.packages.values()) {
@@ -68,6 +83,20 @@ async function checkExports(ctx) {
     react: '^19.0.0',
     'react-dom': '^19.0.0',
   });
+
+  // Each in a project of its own: here the other packages would bring along a
+  // dependency that its manifest lacks.
+  for (const { name, manifest } of ctx.packages.values()) {
+    if (!manifest.bin) continue;
+    const alone = ctx.sibling(name.split('/').pop());
+    await alone.install(alone.takuhon(name));
+    for (const command of Object.keys(manifest.bin)) {
+      const output = await alone.runBin(name, command, ['--help']);
+      if (!new RegExp(`Usage:\\s+${command} `).test(output)) {
+        throw new Error(`${command} of ${name} did not print its help: ${output.slice(0, 200)}`);
+      }
+    }
+  }
 
   // `@takuhon/ui` imports its stylesheet, so only a bundler can load it.
   const loadable = entries.filter((entry) => !entry.startsWith('@takuhon/ui'));
@@ -102,17 +131,25 @@ export const schemaType: Same<Schema, typeof schemaJson> = true;
     main: { file: 'src/main.ts', lib: ['ES2022', 'DOM', 'DOM.Iterable'], types: ['node', 'react'] },
     workers: { file: 'src/workers.ts', lib: ['ES2022'], types: ['@cloudflare/workers-types'] },
   };
-  const checks = [];
+  const configs = [];
   for (const [project, { file, lib, types }] of Object.entries(projects)) {
     for (const skipLibCheck of [true, false]) {
       const config = `tsconfig.${project}.${skipLibCheck ? 'skip' : 'full'}.json`;
       await ctx.write(config, tsconfig({ lib, types, skipLibCheck }, [file]));
-      for (const alias of Object.keys(TYPESCRIPT)) {
-        checks.push(ctx.typecheck(config, { compiler: join(ctx.dir, 'node_modules', alias) }));
-      }
+      configs.push(config);
     }
   }
-  await Promise.all(checks);
+  const checks = await Promise.allSettled(
+    configs.flatMap((config) =>
+      Object.keys(TYPESCRIPT).map((alias) =>
+        ctx.typecheck(config, { compiler: join(ctx.dir, 'node_modules', alias) }),
+      ),
+    ),
+  );
+  const failures = checks.filter(({ status }) => status === 'rejected');
+  if (failures.length > 0) {
+    throw new Error(failures.map(({ reason }) => reason.message).join('\n'));
+  }
 }
 
 /** `@takuhon/api` as the only dependency: npm installs the Hono peer. */
@@ -193,10 +230,10 @@ async function checkVercelScaffold(ctx) {
   await ctx.scaffold('vercel');
   await ctx.singleHono('5');
   await ctx.run('npm', ['run', 'build']);
-  const port = await freePort();
-  await ctx.serve(['npm', ['run', 'start', '--', '--port', String(port)]], async () => {
-    await expectProfile((path) => fetch(`http://localhost:${port}${path}`));
-  });
+  // With port 0 Next.js takes a free port and prints the address it listens on.
+  await ctx.serve('npm', ['run', 'start', '--', '--port', '0'], (origin) =>
+    expectProfile((path) => fetch(origin + path)),
+  );
 }
 
 /** The route from the `@takuhon/vercel` README, without Next.js. */
@@ -246,26 +283,31 @@ function tsconfig(compilerOptions, files) {
   });
 }
 
-/** The page and the read API answer with the profile. */
+/** The page, through its JSON-LD, and the read API answer with the profile. */
 async function expectProfile(request) {
-  const page = await request('/');
-  const html = await page.text();
-  if (page.status !== 200 || !html.includes('application/ld+json')) {
-    throw new Error(`GET / answered ${page.status} without the profile page`);
-  }
-  const api = await request('/api/profile');
-  const body = await api.text();
-  if (api.status !== 200 || !body.includes('Sam Lee')) {
-    throw new Error(`GET /api/profile answered ${api.status}: ${body.slice(0, 200)}`);
-  }
-}
-
-async function freePort() {
-  const server = createServer();
-  await new Promise((resolve) => server.listen(0, resolve));
-  const { port } = server.address();
-  await new Promise((resolve) => server.close(resolve));
-  return port;
+  const expectName = async (path, expectedType, nameIn) => {
+    const response = await request(path);
+    const type = response.headers.get('content-type') ?? 'no content type';
+    const body = await response.text();
+    let name;
+    try {
+      name = nameIn(body);
+    } catch {
+      // Not the expected format, so there is no name to compare.
+    }
+    if (response.status !== 200 || !type.startsWith(expectedType) || name !== PROFILE_NAME) {
+      throw new Error(`GET ${path} answered ${response.status}, ${type}: ${body.slice(0, 200)}`);
+    }
+  };
+  await expectName('/', 'text/html', (html) => {
+    const [, jsonLd] = /<script type="application\/ld\+json">(.*?)<\/script>/s.exec(html);
+    return JSON.parse(jsonLd)[0].mainEntity.name;
+  });
+  await expectName(
+    '/api/profile',
+    'application/json',
+    (json) => JSON.parse(json).data.profile.displayName,
+  );
 }
 
 const ENV = {
@@ -293,39 +335,128 @@ function run(command, args, cwd) {
   });
 }
 
-/** Packs every publishable package and returns its manifest and tarball. */
+/** Signals a detached command together with the processes it started. */
+function stopGroup({ pid }, signal) {
+  if (pid === undefined) return; // It never started.
+  try {
+    process.kill(-pid, signal);
+  } catch (error) {
+    if (error.code !== 'ESRCH') throw error; // ESRCH: all of them have ended.
+  }
+}
+
+/** Packs every publishable package and returns its tarball and packed manifest. */
 async function pack(destination) {
   const packages = new Map();
   for (const group of ['packages', 'adapters']) {
-    for (const dir of await readdir(join(REPO, group))) {
-      const manifest = JSON.parse(await readFile(join(REPO, group, dir, 'package.json'), 'utf8'));
-      if (manifest.private) continue;
-      const file = `${manifest.name.replace('@', '').replace('/', '-')}-${manifest.version}.tgz`;
-      packages.set(manifest.name, {
-        name: manifest.name,
-        manifest,
-        spec: `file:${join(destination, file)}`,
+    for (const entry of await readdir(join(REPO, group))) {
+      const dir = join(REPO, group, entry);
+      // Not everything here is a package: macOS leaves .DS_Store files.
+      if (!existsSync(join(dir, 'package.json'))) continue;
+      const source = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'));
+      if (source.private) continue;
+      await run('pnpm', ['pack', '--pack-destination', destination], dir);
+      const file = `${source.name.replace('@', '').replace('/', '-')}-${source.version}.tgz`;
+      // In the packed manifest pnpm has replaced the workspace ranges.
+      const manifest = await run('tar', ['-xOzf', file, 'package/package.json'], destination);
+      packages.set(source.name, {
+        name: source.name,
+        manifest: JSON.parse(manifest),
+        file,
+        content: await readFile(join(destination, file)),
       });
-      await run('pnpm', ['pack', '--pack-destination', destination], join(REPO, group, dir));
     }
   }
   return packages;
 }
 
+/**
+ * Serves the packed `@takuhon/*` packages as the npm registry would after a
+ * release, so npm resolves the ranges that the packages and scaffolds ask for.
+ */
+async function serveRegistry(packages) {
+  const files = new Map([...packages.values()].map(({ file, content }) => [file, content]));
+  const server = createServer((request, response) => {
+    const path = decodeURIComponent(request.url.slice(1));
+    if (files.has(path)) {
+      response.end(files.get(path));
+    } else if (packages.has(path)) {
+      const { name, manifest, file, content } = packages.get(path);
+      const integrity = `sha512-${createHash('sha512').update(content).digest('base64')}`;
+      const { version } = manifest;
+      const dist = { tarball: `${registry}/${file}`, integrity };
+      // npm must not reuse this answer in a later run on the same port.
+      response.setHeader('cache-control', 'no-store');
+      response.setHeader('content-type', 'application/json');
+      response.end(
+        JSON.stringify({
+          name,
+          'dist-tags': { latest: version },
+          versions: { [version]: { ...manifest, dist } },
+        }),
+      );
+    } else {
+      response.writeHead(404).end();
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const registry = `http://127.0.0.1:${server.address().port}`;
+  return {
+    registry,
+    close() {
+      server.close();
+      server.closeAllConnections();
+    },
+  };
+}
+
 class Context {
-  constructor(name, root, packages) {
+  constructor(name, root, packages, registry) {
     this.name = name;
+    this.root = root;
     this.dir = join(root, name);
     this.packages = packages;
+    this.registry = registry;
   }
 
-  /** Dependency entries that point the named packages at their tarballs. */
+  /** Another project, for a tool that must not end up in this one. */
+  sibling(suffix) {
+    return new Context(`${this.name}-${suffix}`, this.root, this.packages, this.registry);
+  }
+
+  /**
+   * Dependency entries for the packed versions of the named packages. The local
+   * registry covers the scope, so the unscoped packages come from their file.
+   */
   takuhon(...names) {
-    return Object.fromEntries(names.map((name) => [name, this.packages.get(name).spec]));
+    return Object.fromEntries(
+      names.map((name) => {
+        const { manifest, file } = this.packages.get(name);
+        return [name, name.startsWith('@') ? manifest.version : `file:${join(this.root, file)}`];
+      }),
+    );
   }
 
   run(command, args) {
     return run(command, args, this.dir);
+  }
+
+  /**
+   * Runs an executable of an installed package. `npx` could run another one: the
+   * bare-name packages and `@takuhon/cli` provide the same commands, and npm
+   * links only one of them.
+   */
+  async runBin(name, command, args) {
+    const file = join(
+      this.dir,
+      'node_modules',
+      name,
+      this.packages.get(name).manifest.bin[command],
+    );
+    // As npm does when it links the command.
+    await chmod(file, 0o755);
+    return this.run(file, args);
   }
 
   async write(path, content) {
@@ -337,37 +468,31 @@ class Context {
     await this.write('takuhon.json', await readFile(PROFILE, 'utf8'));
   }
 
-  /**
-   * Installs the project. The overrides make the takuhon packages depend on
-   * each other's tarballs, not on the versions already published.
-   */
-  async install(dependencies, manifest = {}) {
-    const overrides = this.takuhon(...this.packages.keys());
+  /** Writes a project with the dependencies, then installs it. */
+  async install(dependencies) {
     await this.write(
       'package.json',
-      JSON.stringify({ private: true, type: 'module', ...manifest, dependencies, overrides }),
+      JSON.stringify({ private: true, type: 'module', dependencies }),
     );
-    await this.run('npm', ['install']);
+    await this.npmInstall();
   }
 
-  /** Writes a project with the packed \`create-takuhon\`, then installs it. */
+  async npmInstall() {
+    await this.run('npm', ['install', `--@takuhon:registry=${this.registry}`]);
+  }
+
+  /** Writes a project with the packed `create-takuhon`, then installs it. */
   async scaffold(platform) {
-    const tool = new Context(`${this.name}-tool`, dirname(this.dir), this.packages);
+    const tool = this.sibling('tool');
     await tool.install(tool.takuhon('create-takuhon'));
-    await tool.run('npx', [
-      '--no-install',
-      'create-takuhon',
+    await tool.runBin('create-takuhon', 'create-takuhon', [
       this.dir,
       '--platform',
       platform,
       '--license',
       'CC-BY-4.0',
     ]);
-    const { dependencies, ...manifest } = JSON.parse(
-      await readFile(join(this.dir, 'package.json'), 'utf8'),
-    );
-    const own = Object.keys(dependencies).filter((name) => this.packages.has(name));
-    await this.install({ ...dependencies, ...this.takuhon(...own) }, manifest);
+    await this.npmInstall();
   }
 
   /** Loads a module of the project into this process. */
@@ -377,7 +502,7 @@ class Context {
 
   /** Installs a compiler next to the project, for scaffolds that bring none. */
   async typescript() {
-    const tool = new Context(`${this.name}-typescript`, dirname(this.dir), this.packages);
+    const tool = this.sibling('typescript');
     await tool.install({ typescript: NODE_TYPES.typescript });
     return join(tool.dir, 'node_modules/typescript');
   }
@@ -388,18 +513,20 @@ class Context {
    * MCP SDK does.
    */
   async singleHono(version) {
-    const tree = JSON.parse(await this.run('npm', ['ls', 'hono', '--all', '--json']));
-    const found = new Set();
+    // `--long` adds the path of each copy: two of them can have the same version.
+    const tree = JSON.parse(await this.run('npm', ['ls', 'hono', '--all', '--json', '--long']));
+    const found = new Map();
     const visit = ({ dependencies = {} }, shares) => {
       for (const [name, node] of Object.entries(dependencies)) {
-        if (name === 'hono' && shares) found.add(node.version);
+        if (name === 'hono' && shares) found.set(node.path, node.version);
         visit(node, this.packages.has(name));
       }
     };
     visit(tree, true);
-    const [only] = found;
+    const [only] = found.values();
     if (found.size !== 1 || !`${only}.`.startsWith(`${version}.`)) {
-      throw new Error(`expected one Hono ${version}, found ${[...found].join(', ') || 'none'}`);
+      const copies = [...found].map(([path, copy]) => `${copy} at ${path}`);
+      throw new Error(`expected one Hono ${version}, found ${copies.join(', ') || 'none'}`);
     }
   }
 
@@ -407,32 +534,47 @@ class Context {
     await this.run('node', [join(compiler, 'bin/tsc'), '-p', config]);
   }
 
-  /** Runs `check` while the command serves, retrying until it answers. */
-  async serve([command, args], check) {
-    const child = spawn(command, args, { cwd: this.dir, env: ENV, detached: true });
+  /**
+   * Starts a Next.js server, runs `check` with the address it prints, then stops
+   * it. The server must keep running and the check must finish within 30 seconds.
+   */
+  async serve(command, args, check) {
+    const child = spawn(command, args, {
+      cwd: this.dir,
+      env: ENV,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: true,
+    });
     let output = '';
-    child.stdout.on('data', (chunk) => (output += chunk));
     child.stderr.on('data', (chunk) => (output += chunk));
+    const origin = new Promise((resolve) => {
+      let stdout = '';
+      child.stdout.on('data', (chunk) => {
+        output += chunk;
+        stdout += chunk;
+        const [, printed] = /- Local: +(http:\/\/localhost:\d+)\s/.exec(stdout) ?? [];
+        if (printed) resolve(printed);
+      });
+    });
+    const closed = new Promise((resolve) => child.once('close', resolve));
+    let timer;
     try {
-      const deadline = Date.now() + 30_000;
-      for (;;) {
-        try {
-          await check();
-          return;
-        } catch (error) {
-          if (Date.now() > deadline || child.exitCode !== null) {
-            throw new Error(`${error.message}\n${output}`);
-          }
-          await new Promise((resolve) => setTimeout(resolve, 250));
-        }
-      }
+      await Promise.race([
+        origin.then(check),
+        new Promise((_, reject) => child.once('error', reject)),
+        closed.then(() => Promise.reject(new Error('the server stopped'))),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('no answer within 30 seconds')), 30_000);
+        }),
+      ]);
+    } catch (error) {
+      throw new Error(`${command} ${args.join(' ')}: ${error.message}\n${output}`);
     } finally {
-      // The negative pid stops the server npm started along with npm itself.
-      if (child.exitCode === null) {
-        const closed = new Promise((resolve) => child.once('close', resolve));
-        process.kill(-child.pid);
-        await closed;
-      }
+      clearTimeout(timer);
+      stopGroup(child, 'SIGTERM');
+      timer = setTimeout(() => stopGroup(child, 'SIGKILL'), 5_000);
+      await closed;
+      clearTimeout(timer);
     }
   }
 }
@@ -443,8 +585,8 @@ class Context {
 
 const args = process.argv.slice(2);
 const keep = args.includes('--keep');
-const selected = args.filter((arg) => arg !== '--keep');
-const unknown = selected.filter((name) => !(name in CASES));
+const selected = [...new Set(args.filter((arg) => arg !== '--keep'))];
+const unknown = selected.filter((name) => !Object.hasOwn(CASES, name));
 if (unknown.length > 0) {
   console.error(`Unknown case: ${unknown.join(', ')}. Cases: ${Object.keys(CASES).join(', ')}`);
   process.exit(2);
@@ -452,15 +594,17 @@ if (unknown.length > 0) {
 
 const root = await realpath(await mkdtemp(join(tmpdir(), 'takuhon-consumers-')));
 let failed = 0;
+let server;
 try {
   const packages = await pack(root);
+  server = await serveRegistry(packages);
   const names = selected.length > 0 ? selected : Object.keys(CASES);
   await Promise.all(
     names.map(async (name) => {
       const started = Date.now();
       const seconds = () => `${((Date.now() - started) / 1000).toFixed(1)}s`;
       try {
-        await CASES[name](new Context(name, root, packages));
+        await CASES[name](new Context(name, root, packages, server.registry));
         console.log(`ok    ${name} (${seconds()})`);
       } catch (error) {
         failed += 1;
@@ -469,6 +613,7 @@ try {
     }),
   );
 } finally {
+  server?.close();
   if (keep) console.log(`Projects kept in ${root}`);
   else await rm(root, { recursive: true, force: true });
 }
