@@ -16,12 +16,13 @@
  *
  * Without a case name it runs every case in parallel. `--keep` leaves the
  * projects on disk. Everything except the takuhon packages comes from the npm
- * registry, at the newest version the range allows. Some cases pin the lowest
- * supported version instead.
+ * registry, at the version npm picks for the range, as in a new project. Some
+ * cases pin the lowest supported version instead.
  */
 
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import {
   chmod,
@@ -83,10 +84,17 @@ async function checkExports(ctx) {
     'react-dom': '^19.0.0',
   });
 
+  // Each in a project of its own: here the other packages would bring along a
+  // dependency that its manifest lacks.
   for (const { name, manifest } of ctx.packages.values()) {
-    for (const command of Object.keys(manifest.bin ?? {})) {
-      const output = await ctx.runBin(name, command, ['--help']);
-      if (!output.includes('Usage:')) throw new Error(`${command} of ${name} printed no help`);
+    if (!manifest.bin) continue;
+    const alone = ctx.sibling(name.split('/').pop());
+    await alone.install(alone.takuhon(name));
+    for (const command of Object.keys(manifest.bin)) {
+      const output = await alone.runBin(name, command, ['--help']);
+      if (!new RegExp(`Usage:\\s+${command} `).test(output)) {
+        throw new Error(`${command} of ${name} did not print its help: ${output.slice(0, 200)}`);
+      }
     }
   }
 
@@ -277,8 +285,9 @@ function tsconfig(compilerOptions, files) {
 
 /** The page, through its JSON-LD, and the read API answer with the profile. */
 async function expectProfile(request) {
-  const expectName = async (path, nameIn) => {
+  const expectName = async (path, expectedType, nameIn) => {
     const response = await request(path);
+    const type = response.headers.get('content-type') ?? 'no content type';
     const body = await response.text();
     let name;
     try {
@@ -286,15 +295,19 @@ async function expectProfile(request) {
     } catch {
       // Not the expected format, so there is no name to compare.
     }
-    if (response.status !== 200 || name !== PROFILE_NAME) {
-      throw new Error(`GET ${path} answered ${response.status}: ${body.slice(0, 200)}`);
+    if (response.status !== 200 || !type.startsWith(expectedType) || name !== PROFILE_NAME) {
+      throw new Error(`GET ${path} answered ${response.status}, ${type}: ${body.slice(0, 200)}`);
     }
   };
-  await expectName('/', (html) => {
+  await expectName('/', 'text/html', (html) => {
     const [, jsonLd] = /<script type="application\/ld\+json">(.*?)<\/script>/s.exec(html);
     return JSON.parse(jsonLd)[0].mainEntity.name;
   });
-  await expectName('/api/profile', (json) => JSON.parse(json).data.profile.displayName);
+  await expectName(
+    '/api/profile',
+    'application/json',
+    (json) => JSON.parse(json).data.profile.displayName,
+  );
 }
 
 const ENV = {
@@ -386,7 +399,8 @@ async function serveRegistry(packages) {
       response.writeHead(404).end();
     }
   });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
   const registry = `http://127.0.0.1:${server.address().port}`;
   return {
     registry,
@@ -521,8 +535,8 @@ class Context {
   }
 
   /**
-   * Starts a server, runs `check` with the address it prints, then stops it. The
-   * server must keep running and the check must finish within 30 seconds.
+   * Starts a Next.js server, runs `check` with the address it prints, then stops
+   * it. The server must keep running and the check must finish within 30 seconds.
    */
   async serve(command, args, check) {
     const child = spawn(command, args, {
@@ -532,14 +546,15 @@ class Context {
       detached: true,
     });
     let output = '';
+    child.stderr.on('data', (chunk) => (output += chunk));
     const origin = new Promise((resolve) => {
-      const read = (chunk) => {
+      let stdout = '';
+      child.stdout.on('data', (chunk) => {
         output += chunk;
-        const [printed] = /http:\/\/localhost:\d+(?=\D)/.exec(output) ?? [];
+        stdout += chunk;
+        const [, printed] = /- Local: +(http:\/\/localhost:\d+)\s/.exec(stdout) ?? [];
         if (printed) resolve(printed);
-      };
-      child.stdout.on('data', read);
-      child.stderr.on('data', read);
+      });
     });
     const closed = new Promise((resolve) => child.once('close', resolve));
     let timer;
