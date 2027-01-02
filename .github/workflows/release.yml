@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: 'Skip the actual publish (packing dry-run only — does not exercise OIDC auth or provenance). Tag-push real publish always ignores this and runs.'
+        description: 'Skip the actual publish (packs, checks and dry-runs only — does not validate OIDC auth or provenance). Tag-push real publish always ignores this and runs.'
         type: boolean
         default: true
 
@@ -120,6 +120,20 @@ jobs:
             (cd "$dir" && pnpm pack --pack-destination "$RUNNER_TEMP/packages")
           done
 
+      - name: Check that the tag matches the packed versions
+        if: ${{ github.event_name == 'push' }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for tgz in "$RUNNER_TEMP"/packages/*.tgz; do
+            spec="$(tar -xzOf "$tgz" package/package.json | node -p 'const p = JSON.parse(require("fs").readFileSync(0, "utf8")); p.name + "@" + p.version')"
+            if [ "v${spec##*@}" != "$GITHUB_REF_NAME" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME does not match $spec. Bump the version or retag."
+              failed=1
+            fi
+          done
+          exit "$failed"
+
       - name: Use the npm copy of versions that are already published
         # After a re-tag (the documented recovery after a fail-fast stop), some
         # versions are on npm already and the publish jobs skip them. Take the
@@ -132,27 +146,43 @@ jobs:
           work="$(mktemp -d)"
           trap 'rm -rf "$work"' EXIT
 
-          # Sorts the keys of package.json, because the order of the rewritten
-          # dependencies can differ between two packs of the same tree.
+          # Sorts the dependencies in package.json, because their order can
+          # differ between two packs of the same tree. Everything else keeps its
+          # order: it has a meaning in `exports`, for example.
           unpack() {
             mkdir -p "$2"
             tar -xzf "$1" -C "$2"
             node -e '
               const fs = require("fs");
-              const sort = (v) =>
-                Array.isArray(v) ? v.map(sort)
-                : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sort(v[k])]))
-                : v;
               const file = process.argv[1];
-              fs.writeFileSync(file, JSON.stringify(sort(JSON.parse(fs.readFileSync(file, "utf8"))), null, 2));
+              const pkg = JSON.parse(fs.readFileSync(file, "utf8"));
+              for (const key of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]) {
+                if (pkg[key]) pkg[key] = Object.fromEntries(Object.entries(pkg[key]).sort(([a], [b]) => (a < b ? -1 : 1)));
+              }
+              fs.writeFileSync(file, JSON.stringify(pkg, null, 2));
             ' "$2/package/package.json"
+          }
+
+          # Prints the integrity of a published version, or nothing if npm does
+          # not have it. Any other npm error stops the job, because the version
+          # might be published with different contents.
+          npm_integrity() {
+            if npm view "$1" dist.integrity 2> "$work/npm-view.log"; then
+              return 0
+            fi
+            if ! grep -q 'code E404' "$work/npm-view.log"; then
+              cat "$work/npm-view.log" >&2
+              echo "::error::Could not look up $1 on npm" >&2
+              return 1
+            fi
           }
 
           failed=0
           cd "$RUNNER_TEMP/packages"
           for tgz in *.tgz; do
             spec="$(tar -xzOf "$tgz" package/package.json | node -p 'const p = JSON.parse(require("fs").readFileSync(0, "utf8")); p.name + "@" + p.version')"
-            if [ -z "$(npm view "$spec" version 2>/dev/null || true)" ]; then
+            integrity="$(npm_integrity "$spec")"
+            if [ -z "$integrity" ]; then
               echo "$spec is not on npm yet"
               continue
             fi
@@ -160,7 +190,13 @@ jobs:
             npm pack "$spec" --pack-destination "$work/$tgz"
             unpack "$tgz" "$work/$tgz/tree"
             unpack "$work/$tgz/$tgz" "$work/$tgz/npm"
-            if (cd "$work/$tgz" && diff -rq tree npm); then
+            # diff exits with 1 for a difference and with 2 for an error.
+            status=0
+            (cd "$work/$tgz" && diff -rq tree npm) || status=$?
+            if [ "$status" -gt 1 ]; then
+              echo "::error::Could not compare $spec with the npm copy"
+              exit 1
+            elif [ "$status" -eq 0 ]; then
               echo "$spec is already on npm with the same contents — using the published tarball"
               mv "$work/$tgz/$tgz" "$tgz"
             elif [ "$GITHUB_EVENT_NAME" = "push" ]; then
@@ -179,11 +215,20 @@ jobs:
         #     (meport, ownport-dev, ownport)
         #   - host-machine absolute paths from the build environment
         #     (the runner home path /home/runner/ is the expected build
-        #     location and is excluded; anything else is suspicious)
+        #     location and is ignored; anything else is suspicious)
         run: |
           set -euo pipefail
           extract_root="$(mktemp -d)"
           trap 'rm -rf "$extract_root"' EXIT
+
+          # Prints the matching lines. grep exits with 1 for no match and with
+          # 2 for an error, which stops the job.
+          search() {
+            local status=0
+            (cd "$1" && grep -raE "$2" .) || status=$?
+            [ "$status" -le 1 ]
+          }
+
           failed=0
           for tgz in "$RUNNER_TEMP"/packages/*.tgz; do
             name="$(basename "$tgz")"
@@ -192,15 +237,20 @@ jobs:
             mkdir "$extract_root/$name"
             tar -xzf "$tgz" -C "$extract_root/$name"
 
-            if grep -r -E '\b(meport|ownport-dev|ownport)\b' "$extract_root/$name"; then
+            stale="$(search "$extract_root/$name" '\b(meport|ownport-dev|ownport)\b')"
+            if [ -n "$stale" ]; then
               echo "::error::Found stale brand identifiers in $name — rebuild dist/ from a clean state"
+              printf '%s\n' "$stale"
               failed=1
             fi
 
-            suspicious_paths="$(grep -r -E '/Users/|/home/' "$extract_root/$name" | grep -v '/home/runner/' || true)"
-            if [ -n "$suspicious_paths" ]; then
+            # Remove only the runner path, so that another path on the same line
+            # (a source map is one line) is still found.
+            paths="$(search "$extract_root/$name" '/Users/|/home/')"
+            suspicious="$(printf '%s\n' "$paths" | sed 's#/home/runner/##g' | grep -aE '/Users/|/home/' || true)"
+            if [ -n "$suspicious" ]; then
               echo "::error::Found host-machine absolute paths in $name:"
-              printf '%s\n' "$suspicious_paths"
+              printf '%s\n' "$suspicious"
               failed=1
             fi
           done
@@ -235,8 +285,9 @@ jobs:
     # takuhon-bare). If, say, core fails to publish but api succeeds, the
     # api@<v> tarball on the registry would carry a dependency on core@<v>
     # that does not exist there — a dangling install state. Stopping on the
-    # first failure lets the operator delete the tag, fix the cause, and
-    # re-tag without ever exposing a partial release set to consumers.
+    # first failure cancels the packages that are not published yet, which
+    # limits that state but cannot rule it out. The operator then deletes the
+    # tag, fixes the cause, and re-tags to publish the rest.
     strategy:
       fail-fast: true
       matrix:
@@ -297,6 +348,13 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="$(node -p "require('./$PKG_DIR/package.json').version")"
+          REAL=false
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$DRY_RUN" != "true" ]; then
+            REAL=true
+          fi
+          # npm names the tarball of @scope/name `scope-name-<version>.tgz`.
+          TGZ="$(echo "${PKG#@}" | tr / -)-$VERSION.tgz"
+          cd "$RUNNER_TEMP/packages"
           # Idempotency guard: a re-tagged release (the documented recovery
           # after a fail-fast stop) or an operator bootstrap publish of a
           # brand-new package may have put this exact version on the
@@ -304,14 +362,22 @@ jobs:
           # fail-fast matrix from cancelling the remaining packages over a
           # version that is, in fact, released. A dry-run needs it too,
           # because npm also rejects a dry-run publish of such a version.
-          if [ "$(npm view "$PKG@$VERSION" version 2>/dev/null || true)" = "$VERSION" ]; then
+          # The Release ships the file from the pack job, so a published file
+          # that differs stops a real release. If the lookup fails, npm publish
+          # runs and rejects a version that exists.
+          INTEGRITY="sha512-$(openssl dgst -sha512 -binary "$TGZ" | openssl base64 -A)"
+          PUBLISHED="$(npm view "$PKG@$VERSION" dist.integrity 2>/dev/null || true)"
+          if [ "$PUBLISHED" = "$INTEGRITY" ]; then
             echo "$PKG@$VERSION is already on the registry — skipping publish"
             exit 0
+          elif [ -n "$PUBLISHED" ] && [ "$REAL" = "true" ]; then
+            echo "::error::$PKG@$VERSION on the registry is not the file from the pack job"
+            exit 1
+          elif [ -n "$PUBLISHED" ]; then
+            echo "$PKG@$VERSION is already on the registry with different contents — skipping the dry-run"
+            exit 0
           fi
-          # npm names the tarball of @scope/name `scope-name-<version>.tgz`.
-          TGZ="$(echo "${PKG#@}" | tr / -)-$VERSION.tgz"
-          cd "$RUNNER_TEMP/packages"
-          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$DRY_RUN" != "true" ]; then
+          if [ "$REAL" = "true" ]; then
             echo "Real publish: $TGZ (OIDC + provenance)"
             # npm CLI v11.5+ handles the OIDC 2-audience exchange
             # (sigstore + npm) and emits SLSA provenance v1 attestation.
@@ -371,14 +437,26 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="$(node -p "require('./$PKG_DIR/package.json').version")"
-          # Idempotency guard — see publish-scoped for the rationale.
-          if [ "$(npm view "$PKG@$VERSION" version 2>/dev/null || true)" = "$VERSION" ]; then
-            echo "$PKG@$VERSION is already on the registry — skipping publish"
-            exit 0
+          REAL=false
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$DRY_RUN" != "true" ]; then
+            REAL=true
           fi
           TGZ="$PKG-$VERSION.tgz"
           cd "$RUNNER_TEMP/packages"
-          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$DRY_RUN" != "true" ]; then
+          # Idempotency guard — see publish-scoped for the rationale.
+          INTEGRITY="sha512-$(openssl dgst -sha512 -binary "$TGZ" | openssl base64 -A)"
+          PUBLISHED="$(npm view "$PKG@$VERSION" dist.integrity 2>/dev/null || true)"
+          if [ "$PUBLISHED" = "$INTEGRITY" ]; then
+            echo "$PKG@$VERSION is already on the registry — skipping publish"
+            exit 0
+          elif [ -n "$PUBLISHED" ] && [ "$REAL" = "true" ]; then
+            echo "::error::$PKG@$VERSION on the registry is not the file from the pack job"
+            exit 1
+          elif [ -n "$PUBLISHED" ]; then
+            echo "$PKG@$VERSION is already on the registry with different contents — skipping the dry-run"
+            exit 0
+          fi
+          if [ "$REAL" = "true" ]; then
             echo "Real publish: $TGZ (OIDC + provenance)"
             npm publish "./$TGZ" --access public --provenance
           else
@@ -436,14 +514,26 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="$(node -p "require('./$PKG_DIR/package.json').version")"
-          # Idempotency guard — see publish-scoped for the rationale.
-          if [ "$(npm view "$PKG@$VERSION" version 2>/dev/null || true)" = "$VERSION" ]; then
-            echo "$PKG@$VERSION is already on the registry — skipping publish"
-            exit 0
+          REAL=false
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$DRY_RUN" != "true" ]; then
+            REAL=true
           fi
           TGZ="$PKG-$VERSION.tgz"
           cd "$RUNNER_TEMP/packages"
-          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$DRY_RUN" != "true" ]; then
+          # Idempotency guard — see publish-scoped for the rationale.
+          INTEGRITY="sha512-$(openssl dgst -sha512 -binary "$TGZ" | openssl base64 -A)"
+          PUBLISHED="$(npm view "$PKG@$VERSION" dist.integrity 2>/dev/null || true)"
+          if [ "$PUBLISHED" = "$INTEGRITY" ]; then
+            echo "$PKG@$VERSION is already on the registry — skipping publish"
+            exit 0
+          elif [ -n "$PUBLISHED" ] && [ "$REAL" = "true" ]; then
+            echo "::error::$PKG@$VERSION on the registry is not the file from the pack job"
+            exit 1
+          elif [ -n "$PUBLISHED" ]; then
+            echo "$PKG@$VERSION is already on the registry with different contents — skipping the dry-run"
+            exit 0
+          fi
+          if [ "$REAL" = "true" ]; then
             echo "Real publish: $TGZ (OIDC + provenance)"
             npm publish "./$TGZ" --access public --provenance
           else
@@ -479,6 +569,12 @@ jobs:
       id-token: write
 
     steps:
+      # The files come from the pack job, but checkout fails if the tag has
+      # moved since this run started. Without it, re-running only this job
+      # after a re-tag would attach the old files to the new tag.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       - name: Download the packed tarballs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -545,9 +641,9 @@ jobs:
     if: ${{ github.event_name == 'push' && (inputs.dry_run || 'false') != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # The npm publish and GitHub Release already succeeded by the time this
-    # runs; a failure to open the docs bump PR is recoverable and must not
-    # mark the release run as failed.
+    # The npm publish already succeeded by the time this runs, and the GitHub
+    # Release is created in parallel. A failure to open the docs bump PR is
+    # recoverable and must not mark the release run as failed.
     continue-on-error: true
     permissions:
       # This job writes nothing to this repo; the cross-repo pull request
