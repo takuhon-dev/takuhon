@@ -80,7 +80,7 @@ For each release:
 
 4. The `Release` workflow runs automatically on the tag push and proceeds in these jobs:
    - **`verify`** — re-runs `pnpm typecheck / lint / format:check / test / build` on the tagged tree. Catches a tag pushed at a commit that turned out broken since the last CI run.
-   - **`pack`** — packs the eleven publishable packages once and runs the tarball sanity check below. The publish jobs and the GitHub Release all use these files. If a version is already on npm (after a re-tag), the job takes the npm copy instead.
+   - **`pack`** — packs the eleven publishable packages once and runs the tarball sanity check below. The publish jobs and the GitHub Release all use these files. If a version is already on npm (after a re-tag), the job takes the npm copy instead, and stops the release if its contents differ from the tagged tree.
    - **`publish-scoped`** (matrix) — publishes `@takuhon/core`, `@takuhon/api`, `@takuhon/ui`, `@takuhon/activity`, `@takuhon/mcp`, `@takuhon/cli`, `@takuhon/contact`, `@takuhon/cloudflare`, and `@takuhon/vercel` to npm via OIDC trusted publishing with provenance attestation. `fail-fast: true` so a dep-graph mismatch never leaks a partial release set.
    - **`publish-bare`** — publishes the bare-name `takuhon` redirect package after the scoped packages, so consumers running `npm i -g takuhon` always find `@takuhon/cli@<same-version>` already on the registry.
    - **`publish-create-takuhon`** — publishes the `create-takuhon` initializer after the scoped packages, so `npm create takuhon` finds `@takuhon/cli@<same-version>` already on the registry. Isolated: no other job depends on it (see "First publish of `create-takuhon`" above).
@@ -140,7 +140,7 @@ If the workflow fails partway through (for example, the scoped matrix succeeds b
    git push origin v<new-version>
    ```
 
-The publish workflow re-runs from scratch. Packages that already published at this version on npm are unaffected; only the missing packages and the GitHub Release will be re-attempted. The release attaches the npm copy of the packages that were already published.
+The publish workflow re-runs from scratch. Packages that already published at this version on npm are unaffected; only the missing packages and the GitHub Release will be re-attempted. The release attaches the npm copy of the packages that were already published. If the fix changed one of those packages, the `pack` job fails: bump the version and release that instead.
 
 ## Troubleshooting
 

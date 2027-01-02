@@ -120,6 +120,59 @@ jobs:
             (cd "$dir" && pnpm pack --pack-destination "$RUNNER_TEMP/packages")
           done
 
+      - name: Use the npm copy of versions that are already published
+        # After a re-tag (the documented recovery after a fail-fast stop), some
+        # versions are on npm already and the publish jobs skip them. Take the
+        # published file then, so that the Release stays identical to npm. The
+        # Release signature vouches for this tag, so first compare the contents
+        # with what this tree packs. A difference stops a real release. In a
+        # dry-run it is normal: the tree has moved on since that version.
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+
+          # Sorts the keys of package.json, because the order of the rewritten
+          # dependencies can differ between two packs of the same tree.
+          unpack() {
+            mkdir -p "$2"
+            tar -xzf "$1" -C "$2"
+            node -e '
+              const fs = require("fs");
+              const sort = (v) =>
+                Array.isArray(v) ? v.map(sort)
+                : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sort(v[k])]))
+                : v;
+              const file = process.argv[1];
+              fs.writeFileSync(file, JSON.stringify(sort(JSON.parse(fs.readFileSync(file, "utf8"))), null, 2));
+            ' "$2/package/package.json"
+          }
+
+          failed=0
+          cd "$RUNNER_TEMP/packages"
+          for tgz in *.tgz; do
+            spec="$(tar -xzOf "$tgz" package/package.json | node -p 'const p = JSON.parse(require("fs").readFileSync(0, "utf8")); p.name + "@" + p.version')"
+            if [ -z "$(npm view "$spec" version 2>/dev/null || true)" ]; then
+              echo "$spec is not on npm yet"
+              continue
+            fi
+            mkdir "$work/$tgz"
+            npm pack "$spec" --pack-destination "$work/$tgz"
+            unpack "$tgz" "$work/$tgz/tree"
+            unpack "$work/$tgz/$tgz" "$work/$tgz/npm"
+            if (cd "$work/$tgz" && diff -rq tree npm); then
+              echo "$spec is already on npm with the same contents — using the published tarball"
+              mv "$work/$tgz/$tgz" "$tgz"
+            elif [ "$GITHUB_EVENT_NAME" = "push" ]; then
+              echo "::error::$spec is already on npm with different contents. Release a new version instead."
+              failed=1
+            else
+              echo "::notice::$spec is already on npm with different contents. A real release of this version would stop here."
+            fi
+          done
+          [ "$failed" -eq 0 ]
+          sha256sum -- *.tgz
+
       - name: Pre-publish tarball sanity check
         # Inspect every tarball and fail if one contains:
         #   - stale brand identifiers from earlier renames
@@ -152,24 +205,6 @@ jobs:
             fi
           done
           exit "$failed"
-
-      - name: Use the npm copy of versions that are already published
-        # A re-tagged release (the documented recovery after a fail-fast stop)
-        # finds some versions on npm already. The publish jobs skip those, so
-        # take the published file to keep the Release identical to npm.
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/packages"
-          for tgz in *.tgz; do
-            spec="$(tar -xzOf "$tgz" package/package.json | node -p "const p = JSON.parse(require('fs').readFileSync(0, 'utf8')); p.name + '@' + p.version")"
-            if [ -n "$(npm view "$spec" version 2>/dev/null || true)" ]; then
-              echo "$spec is already on npm — using the published tarball"
-              rm "$tgz"
-              npm pack "$spec"
-              test -f "$tgz"
-            fi
-          done
-          sha256sum -- *.tgz
 
       - name: Upload the packed tarballs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
