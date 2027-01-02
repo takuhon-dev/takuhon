@@ -104,7 +104,7 @@ jobs:
 
       - name: Install cosign
         if: ${{ github.event_name == 'push' }}
-        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Sign the plugin zip (Sigstore keyless)
         if: ${{ github.event_name == 'push' }}
@@ -112,6 +112,12 @@ jobs:
           set -euo pipefail
           zip="$GITHUB_WORKSPACE/artifacts/${{ steps.meta.outputs.zip }}"
           cosign sign-blob --yes --bundle "$zip.bundle" "$zip"
+          # Verify the signature before releasing.
+          cosign verify-blob \
+            --bundle "$zip.bundle" \
+            --certificate-identity "https://github.com/$GITHUB_WORKFLOW_REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "$zip"
           ls -la "$GITHUB_WORKSPACE/artifacts/"
 
       - name: Create the GitHub Release with the signed plugin zip
@@ -121,6 +127,8 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}
           generate_release_notes: true
+          # "Latest" stays on the npm release; this plugin versions separately.
+          make_latest: false
           fail_on_unmatched_files: true
           files: |
             artifacts/*.zip

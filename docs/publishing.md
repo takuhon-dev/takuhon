@@ -13,7 +13,9 @@ This is a per-package step on npmjs.com. Run it once per package, before the fir
    - https://www.npmjs.com/package/@takuhon/activity/access
    - https://www.npmjs.com/package/@takuhon/mcp/access
    - https://www.npmjs.com/package/@takuhon/cli/access
+   - https://www.npmjs.com/package/@takuhon/contact/access
    - https://www.npmjs.com/package/@takuhon/cloudflare/access
+   - https://www.npmjs.com/package/@takuhon/vercel/access
    - https://www.npmjs.com/package/takuhon/access (bare-name)
    - https://www.npmjs.com/package/create-takuhon/access (initializer)
 
@@ -31,7 +33,7 @@ This is a per-package step on npmjs.com. Run it once per package, before the fir
 
 3. **Click `Save changes`** at the bottom of the form. The web UI does not always autosave; the most common cause of a 404 from `npm publish` post-setup is a trusted publisher form that was filled out but never persisted.
 
-Once all ten packages are configured, the workflow can authenticate via the GitHub Actions OIDC token without any classic `NPM_TOKEN` secret.
+Once all eleven packages are configured, the workflow can authenticate via the GitHub Actions OIDC token without any classic `NPM_TOKEN` secret.
 
 ### First publish of a new package
 
@@ -63,7 +65,7 @@ For each release:
    pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm build
    ```
 
-   `npm version` bumps every workspace package, including the non-published `apps/playground`, `apps/admin`, and `adapters/static`; restore those to their prior version if you keep them off the lockstep trail (only the ten publishable artifacts are released). For a **minor** bump, also advance the shared `@takuhon/*` caret range in `packages/cli/src/scaffold/deps.ts` (`TAKUHON_DEP_RANGE`, used by both the Cloudflare and Vercel scaffolds) to the new minor — a caret does not span minors under 0.x, so a scaffolded project would otherwise pin the previous generation. A guard test enforces this for both platform scaffolds, so a missed bump fails the `verify` job.
+   `npm version` bumps every workspace package, including the non-published `apps/playground`, `apps/admin`, and `adapters/static`; restore those to their prior version if you keep them off the lockstep trail (only the eleven publishable artifacts are released). For a **minor** bump, also advance the shared `@takuhon/*` caret range in `packages/cli/src/scaffold/deps.ts` (`TAKUHON_DEP_RANGE`, used by both the Cloudflare and Vercel scaffolds) to the new minor — a caret does not span minors under 0.x, so a scaffolded project would otherwise pin the previous generation. A guard test enforces this for both platform scaffolds, so a missed bump fails the `verify` job.
 
 2. Commit the version bump on a topic branch, open a PR, get CI green, and merge to `main`. Direct push to `main` is not allowed.
 
@@ -78,12 +80,14 @@ For each release:
 
 4. The `Release` workflow runs automatically on the tag push and proceeds in these jobs:
    - **`verify`** — re-runs `pnpm typecheck / lint / format:check / test / build` on the tagged tree. Catches a tag pushed at a commit that turned out broken since the last CI run.
-   - **`publish-scoped`** (matrix) — publishes `@takuhon/core`, `@takuhon/api`, `@takuhon/ui`, `@takuhon/activity`, `@takuhon/mcp`, `@takuhon/cli`, `@takuhon/cloudflare`, and `@takuhon/vercel` to npm via OIDC trusted publishing with provenance attestation. `fail-fast: true` so a dep-graph mismatch never leaks a partial release set.
+   - **`pack`** — packs the eleven publishable packages once and runs the tarball sanity check below. The publish jobs and the GitHub Release all use these files. If a version is already on npm (after a re-tag), the job takes the npm copy instead.
+   - **`publish-scoped`** (matrix) — publishes `@takuhon/core`, `@takuhon/api`, `@takuhon/ui`, `@takuhon/activity`, `@takuhon/mcp`, `@takuhon/cli`, `@takuhon/contact`, `@takuhon/cloudflare`, and `@takuhon/vercel` to npm via OIDC trusted publishing with provenance attestation. `fail-fast: true` so a dep-graph mismatch never leaks a partial release set.
    - **`publish-bare`** — publishes the bare-name `takuhon` redirect package after the scoped packages, so consumers running `npm i -g takuhon` always find `@takuhon/cli@<same-version>` already on the registry.
    - **`publish-create-takuhon`** — publishes the `create-takuhon` initializer after the scoped packages, so `npm create takuhon` finds `@takuhon/cli@<same-version>` already on the registry. Isolated: no other job depends on it (see "First publish of `create-takuhon`" above).
-   - **`github-release`** — creates a GitHub Release with auto-generated release notes, ten tarballs, and ten cosign sign-blob bundles attached as assets.
+   - **`github-release`** — creates a GitHub Release with auto-generated release notes, the eleven tarballs from `pack`, and eleven cosign sign-blob bundles attached as assets. It verifies every signature before it creates the release.
+   - **`update-docs-site`** — opens the docs bump pull request on takuhon-site. npm can take several minutes to serve a new version, so the job retries for about ten minutes.
 
-5. **Optional dry-run**: trigger the workflow manually via the Actions tab with `Run workflow` and `dry_run: true`. The dry-run packs the tarballs and runs `pnpm publish --dry-run` for each package but **does not** exercise the OIDC auth handshake, does not produce provenance attestation, and does not create a GitHub Release. Use it as a packaging smoke test only; the full OIDC trusted-publishing path is validated solely by an actual `vX.Y.Z` tag push.
+5. **Optional dry-run**: trigger the workflow manually via the Actions tab with `Run workflow` and `dry_run: true`. The dry-run packs and checks the tarballs and runs `npm publish --dry-run` for each version that is not on npm yet. Versions already on npm are skipped, because npm rejects even a dry-run for them. To cover that step, run it from the release branch after the version bump. The dry-run **does not** validate the OIDC auth handshake, does not produce provenance attestation, and does not sign anything or create a GitHub Release. Use it as a packaging smoke test only; the full OIDC trusted-publishing path is validated solely by an actual `vX.Y.Z` tag push.
 
 ## Verification after publish
 
@@ -91,7 +95,7 @@ For each release:
 VER=0.6.1
 
 # 1. Confirm version + provenance attestation for every package
-for PKG in @takuhon/core @takuhon/api @takuhon/ui @takuhon/activity @takuhon/mcp @takuhon/cli @takuhon/cloudflare @takuhon/vercel takuhon create-takuhon; do
+for PKG in @takuhon/core @takuhon/api @takuhon/ui @takuhon/activity @takuhon/mcp @takuhon/cli @takuhon/contact @takuhon/cloudflare @takuhon/vercel takuhon create-takuhon; do
   echo "=== $PKG@$VER ==="
   npm view "${PKG}@${VER}" version
   npm view "${PKG}@${VER}" --json | jq '{
@@ -101,13 +105,13 @@ for PKG in @takuhon/core @takuhon/api @takuhon/ui @takuhon/activity @takuhon/mcp
   }'
 done
 
-# 2. Confirm the GitHub Release exists with 18 assets (9 tarballs + 9 bundles)
+# 2. Confirm the GitHub Release exists with 22 assets (11 tarballs + 11 bundles)
 gh release view "v${VER}" -R takuhon-dev/takuhon \
   --json name,tagName,publishedAt,url,assets \
   | jq '{name, tagName, publishedAt, url, assetCount: (.assets | length), assets: [.assets[].name]}'
 
 # 3. Verify a tarball against its cosign sign-blob bundle (independent of npm)
-brew install cosign  # if not already installed
+brew install cosign  # version 3 or later
 # Download the tarball and its matching .bundle file from the GitHub Release page, then:
 cosign verify-blob \
   --bundle "takuhon-core-${VER}.tgz.bundle" \
@@ -118,6 +122,8 @@ cosign verify-blob \
 #   "Verified OK"
 # with the certificate Subject claim showing release.yml@refs/tags/v<VER>.
 ```
+
+Releases up to 1.5.1 differ in two ways. Their bundles use the older cosign format, which cosign 3 still reads. Their tarballs were packed separately from the ones on npm, so the hashes can differ.
 
 ## Recovery from a partial release
 
@@ -134,7 +140,7 @@ If the workflow fails partway through (for example, the scoped matrix succeeds b
    git push origin v<new-version>
    ```
 
-The publish workflow re-runs from scratch. Packages that already published at this version on npm are unaffected; only the missing packages and the GitHub Release will be re-attempted.
+The publish workflow re-runs from scratch. Packages that already published at this version on npm are unaffected; only the missing packages and the GitHub Release will be re-attempted. The release attaches the npm copy of the packages that were already published.
 
 ## Troubleshooting
 
@@ -151,7 +157,7 @@ The publish workflow re-runs from scratch. Packages that already published at th
 
 ## Pre-publish tarball sanity check
 
-Before each publish (real or dry-run), both `publish-scoped` and `publish-bare` unpack the tarball they are about to ship and fail the workflow if it contains either of these patterns:
+Before anything is published (real or dry-run), the `pack` job unpacks all eleven tarballs and fails the workflow if one contains either of these patterns:
 
 - **Stale brand identifiers** — `meport`, `ownport-dev`, or `ownport` left over in any file inside the package. This catches the case where a developer-side `dist/` cache pre-dates the project rename. CI always builds from a clean checkout, so the check should normally be a no-op; if it fires, the local cache is leaking into the build somehow and the publish should be retried from CI.
 - **Host-machine absolute paths** — `/Users/...` or non-runner `/home/...` paths that source maps may inadvertently embed. The check excludes `/home/runner/...`, which is by definition the expected runner build location and reveals no maintainer information.
@@ -161,7 +167,7 @@ If you need to reproduce the check locally before pushing a tag:
 ```bash
 pnpm install --frozen-lockfile
 pnpm build
-for pkg in packages/core packages/api packages/ui packages/activity packages/mcp packages/cli adapters/cloudflare packages/takuhon packages/create-takuhon; do
+for pkg in packages/core packages/api packages/ui packages/activity packages/mcp packages/cli packages/contact adapters/cloudflare adapters/vercel packages/takuhon packages/create-takuhon; do
   ( cd "$pkg" && pnpm pack --pack-destination /tmp )
 done
 # Inspect the resulting *.tgz files in /tmp.

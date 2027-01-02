@@ -7,10 +7,10 @@ name: Release
 # check below blocks it), so an accidental manual trigger cannot leak
 # a publish.
 #
-# NOTE: the dry-run path runs `pnpm publish --dry-run` which exercises
-# packing and pre-publish checks but does NOT exercise the OIDC auth
-# handshake or provenance generation. The full OIDC trusted-publishing
-# path is only validated by an actual `vX.Y.Z` tag push.
+# NOTE: the dry-run path packs and checks every package and runs
+# `npm publish --dry-run` for the versions that are not on npm yet. It does
+# NOT validate the OIDC auth handshake, provenance generation or the signed
+# GitHub Release. Only an actual `vX.Y.Z` tag push validates those.
 
 on:
   push:
@@ -75,14 +75,118 @@ jobs:
         run: pnpm test
 
   # ==========================================================
-  # 2. publish-scoped
+  # 2. pack
+  #    Packs the eleven publishable packages once. The publish jobs and the
+  #    GitHub Release all use these files, so npm and the Release carry the
+  #    same bytes. Packing again would not: `pnpm pack` can write the
+  #    rewritten workspace:* dependencies in a different order each time.
+  #
+  #    The jobs below have `id-token: write`. Because they only download these
+  #    files, they do not install dependencies or run any build script.
+  # ==========================================================
+  pack:
+    name: Pack the publishable packages
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build all workspace packages
+        run: pnpm build
+
+      - name: Pack all eleven publishable packages
+        # pnpm pack rewrites workspace:* deps to their actual semver version.
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/packages"
+          for dir in packages/core packages/api packages/ui packages/activity packages/mcp packages/cli packages/contact adapters/cloudflare adapters/vercel packages/takuhon packages/create-takuhon; do
+            (cd "$dir" && pnpm pack --pack-destination "$RUNNER_TEMP/packages")
+          done
+
+      - name: Pre-publish tarball sanity check
+        # Inspect every tarball and fail if one contains:
+        #   - stale brand identifiers from earlier renames
+        #     (meport, ownport-dev, ownport)
+        #   - host-machine absolute paths from the build environment
+        #     (the runner home path /home/runner/ is the expected build
+        #     location and is excluded; anything else is suspicious)
+        run: |
+          set -euo pipefail
+          extract_root="$(mktemp -d)"
+          trap 'rm -rf "$extract_root"' EXIT
+          failed=0
+          for tgz in "$RUNNER_TEMP"/packages/*.tgz; do
+            name="$(basename "$tgz")"
+            echo "Tarball: $name"
+            tar -tzf "$tgz" | sed 's/^/  /'
+            mkdir "$extract_root/$name"
+            tar -xzf "$tgz" -C "$extract_root/$name"
+
+            if grep -r -E '\b(meport|ownport-dev|ownport)\b' "$extract_root/$name"; then
+              echo "::error::Found stale brand identifiers in $name — rebuild dist/ from a clean state"
+              failed=1
+            fi
+
+            suspicious_paths="$(grep -r -E '/Users/|/home/' "$extract_root/$name" | grep -v '/home/runner/' || true)"
+            if [ -n "$suspicious_paths" ]; then
+              echo "::error::Found host-machine absolute paths in $name:"
+              printf '%s\n' "$suspicious_paths"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+      - name: Use the npm copy of versions that are already published
+        # A re-tagged release (the documented recovery after a fail-fast stop)
+        # finds some versions on npm already. The publish jobs skip those, so
+        # take the published file to keep the Release identical to npm.
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/packages"
+          for tgz in *.tgz; do
+            spec="$(tar -xzOf "$tgz" package/package.json | node -p "const p = JSON.parse(require('fs').readFileSync(0, 'utf8')); p.name + '@' + p.version")"
+            if [ -n "$(npm view "$spec" version 2>/dev/null || true)" ]; then
+              echo "$spec is already on npm — using the published tarball"
+              rm "$tgz"
+              npm pack "$spec"
+              test -f "$tgz"
+            fi
+          done
+          sha256sum -- *.tgz
+
+      - name: Upload the packed tarballs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: ${{ runner.temp }}/packages/*.tgz
+          if-no-files-found: error
+
+  # ==========================================================
+  # 3. publish-scoped
   #    Each `@takuhon/*` scoped package is published in parallel via a
   #    matrix. Each job exchanges an OIDC token with the npm registry for
   #    SLSA provenance v1 attestation. No `NPM_TOKEN` secret is used.
   # ==========================================================
   publish-scoped:
     name: Publish ${{ matrix.pkg }}
-    needs: verify
+    needs: pack
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -125,9 +229,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
       # NOTE: We deliberately omit `registry-url`. Setting it would make
       # setup-node write `//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}`
       # to a temp .npmrc. `NODE_AUTH_TOKEN` is unset (we publish via OIDC),
@@ -139,83 +240,54 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: '.nvmrc'
-          cache: 'pnpm'
 
       - name: Configure npm registry without a token line (so OIDC takes over)
         run: |
           echo "registry=https://registry.npmjs.org/" > ~/.npmrc
           cat ~/.npmrc
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Download the packed tarballs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: ${{ runner.temp }}/packages
 
-      - name: Build all workspace packages
-        run: pnpm build
-
-      - name: Pre-publish tarball sanity check (${{ matrix.pkg }})
-        # Inspect the tarball that would ship to npm for this matrix
-        # package and fail if it contains:
-        #   - stale brand identifiers from earlier renames
-        #     (meport, ownport-dev, ownport)
-        #   - host-machine absolute paths from the build environment
-        #     (the runner home path /home/runner/ is the expected build
-        #     location and is excluded; anything else is suspicious)
-        run: |
-          set -euo pipefail
-          extract_root="$(mktemp -d)"
-          trap 'rm -rf "$extract_root"' EXIT
-          extract_dir="$extract_root/inspect"
-          mkdir -p "$extract_dir"
-          tarball="$(cd "${{ matrix.dir }}" && pnpm pack --pack-destination "$extract_dir" | tail -n 1)"
-          echo "Tarball: $tarball"
-          tar -tzf "$tarball" | sed 's/^/  /'
-          tar -xzf "$tarball" -C "$extract_dir"
-
-          if grep -r -E '\b(meport|ownport-dev|ownport)\b' "$extract_dir/package" 2>/dev/null; then
-            echo "::error file=${{ matrix.dir }}::Found stale brand identifiers in published tarball — rebuild dist/ from a clean state"
-            exit 1
-          fi
-
-          suspicious_paths="$(grep -r -E '/Users/|/home/' "$extract_dir/package" 2>/dev/null | grep -v '/home/runner/' || true)"
-          if [ -n "$suspicious_paths" ]; then
-            echo "::error file=${{ matrix.dir }}::Found host-machine absolute paths in published tarball:"
-            printf '%s\n' "$suspicious_paths"
-            exit 1
-          fi
-
-      - name: Pack and publish ${{ matrix.pkg }} (OIDC trusted publishing)
-        working-directory: ${{ matrix.dir }}
+      - name: Publish ${{ matrix.pkg }} (OIDC trusted publishing)
         # Real publish only on a tag push. workflow_dispatch always takes
         # the dry-run branch even with dry_run=false (TRAP 6: double-gate).
+        env:
+          PKG: ${{ matrix.pkg }}
+          PKG_DIR: ${{ matrix.dir }}
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
         run: |
           set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "${{ inputs.dry_run || 'false' }}" != "true" ]; then
-            # Idempotency guard: a re-tagged release (the documented recovery
-            # after a fail-fast stop) or an operator bootstrap publish of a
-            # brand-new package may have put this exact version on the
-            # registry already. Skipping instead of failing keeps the
-            # fail-fast matrix from cancelling the remaining packages over a
-            # version that is, in fact, released.
-            VERSION="$(node -p "require('./package.json').version")"
-            if [ "$(npm view "${{ matrix.pkg }}@$VERSION" version 2>/dev/null || true)" = "$VERSION" ]; then
-              echo "${{ matrix.pkg }}@$VERSION is already on the registry — skipping publish (idempotent re-run)"
-              exit 0
-            fi
-            echo "Real publish: pnpm pack + npm publish (OIDC + provenance)"
-            pnpm pack
-            TGZ="$(ls *.tgz | head -1)"
-            echo "Publishing tarball: $TGZ"
-            # pnpm pack rewrites workspace:* deps to their actual semver
-            # version. npm CLI v11.5+ handles the OIDC 2-audience exchange
+          VERSION="$(node -p "require('./$PKG_DIR/package.json').version")"
+          # Idempotency guard: a re-tagged release (the documented recovery
+          # after a fail-fast stop) or an operator bootstrap publish of a
+          # brand-new package may have put this exact version on the
+          # registry already. Skipping instead of failing keeps the
+          # fail-fast matrix from cancelling the remaining packages over a
+          # version that is, in fact, released. A dry-run needs it too,
+          # because npm also rejects a dry-run publish of such a version.
+          if [ "$(npm view "$PKG@$VERSION" version 2>/dev/null || true)" = "$VERSION" ]; then
+            echo "$PKG@$VERSION is already on the registry — skipping publish"
+            exit 0
+          fi
+          # npm names the tarball of @scope/name `scope-name-<version>.tgz`.
+          TGZ="$(echo "${PKG#@}" | tr / -)-$VERSION.tgz"
+          cd "$RUNNER_TEMP/packages"
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$DRY_RUN" != "true" ]; then
+            echo "Real publish: $TGZ (OIDC + provenance)"
+            # npm CLI v11.5+ handles the OIDC 2-audience exchange
             # (sigstore + npm) and emits SLSA provenance v1 attestation.
-            npm publish "$TGZ" --access public --provenance
+            npm publish "./$TGZ" --access public --provenance
           else
-            echo "Dry-run (event=$GITHUB_EVENT_NAME, dry_run=${{ inputs.dry_run || 'false' }}): pnpm publish --dry-run"
-            pnpm publish --access public --provenance --no-git-checks --dry-run
+            echo "Dry-run (event=$GITHUB_EVENT_NAME, dry_run=$DRY_RUN): $TGZ"
+            npm publish "./$TGZ" --access public --provenance --dry-run
           fi
 
   # ==========================================================
-  # 3. publish-bare
+  # 4. publish-bare
   #    The bare-name `takuhon` redirect package depends on `@takuhon/cli`
   #    via workspace:*. pnpm pack rewrites that to the published semver,
   #    so the tarball itself is valid the moment we cut it; but we still
@@ -240,73 +312,47 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: '.nvmrc'
-          cache: 'pnpm'
 
       - name: Configure npm registry without a token line (so OIDC takes over)
         run: |
           echo "registry=https://registry.npmjs.org/" > ~/.npmrc
           cat ~/.npmrc
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Download the packed tarballs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: ${{ runner.temp }}/packages
 
-      - name: Build all workspace packages
-        run: pnpm build
-
-      - name: Pre-publish tarball sanity check (takuhon)
+      - name: Publish takuhon (OIDC trusted publishing)
+        env:
+          PKG: takuhon
+          PKG_DIR: packages/takuhon
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
         run: |
           set -euo pipefail
-          extract_root="$(mktemp -d)"
-          trap 'rm -rf "$extract_root"' EXIT
-          extract_dir="$extract_root/inspect"
-          mkdir -p "$extract_dir"
-          tarball="$(cd packages/takuhon && pnpm pack --pack-destination "$extract_dir" | tail -n 1)"
-          echo "Tarball: $tarball"
-          tar -tzf "$tarball" | sed 's/^/  /'
-          tar -xzf "$tarball" -C "$extract_dir"
-
-          if grep -r -E '\b(meport|ownport-dev|ownport)\b' "$extract_dir/package" 2>/dev/null; then
-            echo "::error file=packages/takuhon::Found stale brand identifiers in published tarball — rebuild dist/ from a clean state"
-            exit 1
+          VERSION="$(node -p "require('./$PKG_DIR/package.json').version")"
+          # Idempotency guard — see publish-scoped for the rationale.
+          if [ "$(npm view "$PKG@$VERSION" version 2>/dev/null || true)" = "$VERSION" ]; then
+            echo "$PKG@$VERSION is already on the registry — skipping publish"
+            exit 0
           fi
-
-          suspicious_paths="$(grep -r -E '/Users/|/home/' "$extract_dir/package" 2>/dev/null | grep -v '/home/runner/' || true)"
-          if [ -n "$suspicious_paths" ]; then
-            echo "::error file=packages/takuhon::Found host-machine absolute paths in published tarball:"
-            printf '%s\n' "$suspicious_paths"
-            exit 1
-          fi
-
-      - name: Pack and publish takuhon (OIDC trusted publishing)
-        working-directory: packages/takuhon
-        run: |
-          set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "${{ inputs.dry_run || 'false' }}" != "true" ]; then
-            # Idempotency guard — see publish-scoped for the rationale.
-            VERSION="$(node -p "require('./package.json').version")"
-            if [ "$(npm view "takuhon@$VERSION" version 2>/dev/null || true)" = "$VERSION" ]; then
-              echo "takuhon@$VERSION is already on the registry — skipping publish (idempotent re-run)"
-              exit 0
-            fi
-            echo "Real publish: pnpm pack + npm publish (OIDC + provenance)"
-            pnpm pack
-            TGZ="$(ls *.tgz | head -1)"
-            echo "Publishing tarball: $TGZ"
-            npm publish "$TGZ" --access public --provenance
+          TGZ="$PKG-$VERSION.tgz"
+          cd "$RUNNER_TEMP/packages"
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$DRY_RUN" != "true" ]; then
+            echo "Real publish: $TGZ (OIDC + provenance)"
+            npm publish "./$TGZ" --access public --provenance
           else
-            echo "Dry-run (event=$GITHUB_EVENT_NAME, dry_run=${{ inputs.dry_run || 'false' }}): pnpm publish --dry-run"
-            pnpm publish --access public --provenance --no-git-checks --dry-run
+            echo "Dry-run (event=$GITHUB_EVENT_NAME, dry_run=$DRY_RUN): $TGZ"
+            npm publish "./$TGZ" --access public --provenance --dry-run
           fi
 
   # ==========================================================
-  # 3b. publish-create-takuhon
+  # 4b. publish-create-takuhon
   #    The `create-takuhon` initializer is an unscoped redirect package
   #    (like the bare-name `takuhon`) that depends on `@takuhon/cli` via
   #    workspace:*. pnpm pack rewrites that to the published semver, and it
@@ -331,78 +377,53 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: '.nvmrc'
-          cache: 'pnpm'
 
       - name: Configure npm registry without a token line (so OIDC takes over)
         run: |
           echo "registry=https://registry.npmjs.org/" > ~/.npmrc
           cat ~/.npmrc
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Download the packed tarballs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: ${{ runner.temp }}/packages
 
-      - name: Build all workspace packages
-        run: pnpm build
-
-      - name: Pre-publish tarball sanity check (create-takuhon)
+      - name: Publish create-takuhon (OIDC trusted publishing)
+        env:
+          PKG: create-takuhon
+          PKG_DIR: packages/create-takuhon
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
         run: |
           set -euo pipefail
-          extract_root="$(mktemp -d)"
-          trap 'rm -rf "$extract_root"' EXIT
-          extract_dir="$extract_root/inspect"
-          mkdir -p "$extract_dir"
-          tarball="$(cd packages/create-takuhon && pnpm pack --pack-destination "$extract_dir" | tail -n 1)"
-          echo "Tarball: $tarball"
-          tar -tzf "$tarball" | sed 's/^/  /'
-          tar -xzf "$tarball" -C "$extract_dir"
-
-          if grep -r -E '\b(meport|ownport-dev|ownport)\b' "$extract_dir/package" 2>/dev/null; then
-            echo "::error file=packages/create-takuhon::Found stale brand identifiers in published tarball — rebuild dist/ from a clean state"
-            exit 1
+          VERSION="$(node -p "require('./$PKG_DIR/package.json').version")"
+          # Idempotency guard — see publish-scoped for the rationale.
+          if [ "$(npm view "$PKG@$VERSION" version 2>/dev/null || true)" = "$VERSION" ]; then
+            echo "$PKG@$VERSION is already on the registry — skipping publish"
+            exit 0
           fi
-
-          suspicious_paths="$(grep -r -E '/Users/|/home/' "$extract_dir/package" 2>/dev/null | grep -v '/home/runner/' || true)"
-          if [ -n "$suspicious_paths" ]; then
-            echo "::error file=packages/create-takuhon::Found host-machine absolute paths in published tarball:"
-            printf '%s\n' "$suspicious_paths"
-            exit 1
-          fi
-
-      - name: Pack and publish create-takuhon (OIDC trusted publishing)
-        working-directory: packages/create-takuhon
-        run: |
-          set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "${{ inputs.dry_run || 'false' }}" != "true" ]; then
-            # Idempotency guard — see publish-scoped for the rationale.
-            VERSION="$(node -p "require('./package.json').version")"
-            if [ "$(npm view "create-takuhon@$VERSION" version 2>/dev/null || true)" = "$VERSION" ]; then
-              echo "create-takuhon@$VERSION is already on the registry — skipping publish (idempotent re-run)"
-              exit 0
-            fi
-            echo "Real publish: pnpm pack + npm publish (OIDC + provenance)"
-            pnpm pack
-            TGZ="$(ls *.tgz | head -1)"
-            echo "Publishing tarball: $TGZ"
-            npm publish "$TGZ" --access public --provenance
+          TGZ="$PKG-$VERSION.tgz"
+          cd "$RUNNER_TEMP/packages"
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$DRY_RUN" != "true" ]; then
+            echo "Real publish: $TGZ (OIDC + provenance)"
+            npm publish "./$TGZ" --access public --provenance
           else
-            echo "Dry-run (event=$GITHUB_EVENT_NAME, dry_run=${{ inputs.dry_run || 'false' }}): pnpm publish --dry-run"
-            pnpm publish --access public --provenance --no-git-checks --dry-run
+            echo "Dry-run (event=$GITHUB_EVENT_NAME, dry_run=$DRY_RUN): $TGZ"
+            npm publish "./$TGZ" --access public --provenance --dry-run
           fi
 
   # ==========================================================
-  # 4. github-release
+  # 5. github-release
   #    After the scoped + bare npm packages publish successfully, create a
   #    GitHub Release with auto-generated release notes plus the eleven
-  #    tarballs as assets. Each tarball is signed with cosign keyless
-  #    sign-blob (Sigstore Fulcio + Rekor) so downstream consumers can verify
-  #    the bundle against the originating workflow run.
+  #    tarballs from the pack job as assets, the same files that npm serves.
+  #    Each tarball is signed with cosign keyless sign-blob (Sigstore Fulcio +
+  #    Rekor) so downstream consumers can verify the bundle against the
+  #    originating workflow run.
   #
   #    Skipped on workflow_dispatch (= dry-run only). The double-gate
   #    here matches the publish jobs above: `event_name == push` AND
@@ -423,39 +444,14 @@ jobs:
       id-token: write
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - name: Download the packed tarballs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          node-version-file: '.nvmrc'
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Build all workspace packages
-        run: pnpm build
-
-      - name: Pack all eleven publishable packages to artifacts/
-        # pnpm pack rewrites workspace:* deps to their actual semver, so the
-        # tarballs produced here match the ones published to npm by the
-        # publish-scoped / publish-bare / publish-create-takuhon jobs above.
-        run: |
-          set -euo pipefail
-          mkdir -p "$GITHUB_WORKSPACE/artifacts"
-          for d in packages/core packages/api packages/ui packages/activity packages/mcp packages/cli packages/contact adapters/cloudflare adapters/vercel packages/takuhon packages/create-takuhon; do
-            echo "Packing $d"
-            (cd "$d" && pnpm pack --pack-destination "$GITHUB_WORKSPACE/artifacts")
-          done
-          ls -la "$GITHUB_WORKSPACE/artifacts/"
+          name: packages
+          path: artifacts
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Sign each tarball with cosign sign-blob (Sigstore keyless)
         # Sigstore keyless signing exchanges this job's OIDC token for a
@@ -470,6 +466,17 @@ jobs:
           done
           ls -la "$GITHUB_WORKSPACE/artifacts/"
 
+      - name: Verify the signatures before releasing
+        run: |
+          set -euo pipefail
+          for tgz in "$GITHUB_WORKSPACE"/artifacts/*.tgz; do
+            cosign verify-blob \
+              --bundle "$tgz.bundle" \
+              --certificate-identity "https://github.com/$GITHUB_WORKFLOW_REF" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              "$tgz"
+          done
+
       - name: Create GitHub Release with signed tarballs
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
@@ -482,7 +489,7 @@ jobs:
             artifacts/*.bundle
 
   # ==========================================================
-  # 5. update-docs-site
+  # 6. update-docs-site
   #    After the scoped + bare npm packages publish, open a pull request on
   #    the private takuhon-site repo that bumps its pinned `@takuhon/core`
   #    dependency to this release and regenerates the product-coupled docs
@@ -502,7 +509,7 @@ jobs:
     needs: [publish-scoped, publish-bare]
     if: ${{ github.event_name == 'push' && (inputs.dry_run || 'false') != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     # The npm publish and GitHub Release already succeeded by the time this
     # runs; a failure to open the docs bump PR is recoverable and must not
     # mark the release run as failed.
@@ -583,12 +590,14 @@ jobs:
             exit 0
           fi
           # Pin exactly to the version just published by the jobs above. npm
-          # may need a moment to propagate the new version, so retry briefly.
-          for attempt in 1 2 3 4 5; do
+          # can take several minutes to serve a new version, so retry for
+          # about ten minutes.
+          attempts=40
+          for attempt in $(seq 1 "$attempts"); do
             if pnpm add -E "@takuhon/core@${version}"; then
               break
             fi
-            if [ "$attempt" -eq 5 ]; then
+            if [ "$attempt" -eq "$attempts" ]; then
               echo "::error::@takuhon/core@${version} is not installable after retries."
               exit 1
             fi
