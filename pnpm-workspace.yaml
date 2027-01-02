@@ -2,3 +2,9 @@ packages:
   - 'packages/*'
   - 'adapters/*'
   - 'apps/*'
+
+# miniflare pins ws 8.23.1, which has known denial-of-service vulnerabilities
+# (GHSA-25qv-j4h4-x525, GHSA-w7p6-25gg-jppr). It is only used for local
+# development and tests. Remove this once wrangler ships ws 8.23.4 or later.
+overrides:
+  'miniflare>ws': ^8.23.4

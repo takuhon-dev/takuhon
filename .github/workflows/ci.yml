@@ -85,7 +85,7 @@ jobs:
 
       - name: Install dependencies with Hono 4.12.25
         run: |
-          printf '\noverrides:\n  hono: 4.12.25\n' >> pnpm-workspace.yaml
+          yq -i '.overrides.hono = "4.12.25"' pnpm-workspace.yaml
           pnpm install --no-frozen-lockfile
 
       - name: Hono 4.12.25 is the only Hono installed
